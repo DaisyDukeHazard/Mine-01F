@@ -1,0 +1,13 @@
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Back-up herstellen</title>
+<style>body{font-family:system-ui,sans-serif;max-width:420px;margin:0 auto;padding:20px;line-height:1.4}button{display:block;width:100%;padding:14px;font-size:16px}</style></head>
+<body><h1>Back-up uit je telefoon halen</h1><p id="m"></p><button id="k">Back-up opslaan</button>
+<script>
+(function(){
+  var o={}; for(var i=0;i<localStorage.length;i++){var k=localStorage.key(i); if(k&&k.indexOf("inkomensplanning_")===0) o[k]=localStorage.getItem(k);}
+  var n=Object.keys(o).length, m=document.getElementById("m"), k=document.getElementById("k");
+  m.textContent=n?"Gevonden: "+n+" onderdelen.":"Geen gegevens gevonden in deze browser. Wis niets en meld dit.";
+  k.hidden=!n;
+  k.onclick=function(){var a=document.createElement("a"); a.href=URL.createObjectURL(new Blob([JSON.stringify(o,null,2)],{type:"application/json"})); a.download="inkomensplanning-gegevens-"+new Date().toISOString().slice(0,10)+".json"; document.body.appendChild(a); a.click(); a.remove();};
+})();
+</script></body></html>
