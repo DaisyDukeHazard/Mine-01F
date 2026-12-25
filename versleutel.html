@@ -1,0 +1,164 @@
+<!doctype html>
+<html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><title>App versleutelen</title>
+<style>body{font-family:system-ui,sans-serif;max-width:420px;margin:0 auto;padding:20px;line-height:1.4}input,button{display:block;width:100%;box-sizing:border-box;margin:6px 0 14px;padding:12px;font-size:16px}</style></head>
+<body>
+<h1>App versleutelen</h1>
+<p><small>Versie 2 · met vingerafdruk</small></p>
+<p>Alles gebeurt op dit toestel. Er wordt niets verstuurd.</p>
+<label>1. Kies je back-up uit de app (.json)<input type="file" id="g" accept=".json,application/json"></label>
+<label>Alleen de eerste keer, of bij een nieuwe app-versie: het app-bestand (index.html)<input type="file" id="f" accept=".html,text/html"></label>
+<label>2. Wachtzin (minstens 16 tekens, bijv. vijf losse woorden)<input type="password" id="a" autocomplete="new-password"></label>
+<label>Nogmaals<input type="password" id="b" autocomplete="new-password"></label>
+<button type="button" id="oog2">&#128065; Toon zin</button>
+<button id="k">3. Versleutelen en opslaan</button>
+<p id="m"></p>
+<script>
+(function () {
+  var $ = function (i) { return document.getElementById(i); };
+  var b64 = function (u) { var s = "", x = new Uint8Array(u); for (var i = 0; i < x.length; i += 32768) s += String.fromCharCode.apply(null, x.subarray(i, i + 32768)); return btoa(s); };
+  // Deze functie komt letterlijk in het versleutelde bestand.
+  function lader() {
+    var veld = document.getElementById("w"), oog = document.getElementById("oog"), klok;
+    oog.addEventListener("click", function () { clearTimeout(klok); var toon = veld.type === "password"; veld.type = toon ? "text" : "password"; if (toon) klok = setTimeout(function () { veld.type = "password"; }, 5000); });
+    // Vingerafdruk: de wachtzin wordt op dit toestel versleuteld met een sleutel die alleen na vingerafdruk (of schermcode) vrijkomt.
+    (function () {
+      var formulier = document.getElementById("f"), invoer = document.getElementById("w"), melding = document.getElementById("m");
+      if (!window.PublicKeyCredential || !navigator.credentials) return;
+      var willekeur = function (n) { return crypto.getRandomValues(new Uint8Array(n)); };
+      var naar64 = function (u) { return btoa(String.fromCharCode.apply(null, new Uint8Array(u))); };
+      var van64 = function (s) { return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); };
+      var lees = function () { try { return JSON.parse(localStorage.getItem("vp_vinger")); } catch (e) { return null; } };
+      var sleutel = function (ruw) { return crypto.subtle.importKey("raw", ruw, "AES-GCM", false, ["encrypt", "decrypt"]); };
+      async function vraag(id, zout) {
+        var a = await navigator.credentials.get({ publicKey: { challenge: willekeur(32), allowCredentials: [{ type: "public-key", id: id }], userVerification: "required", extensions: { prf: { eval: { first: zout } } } } });
+        var r = a.getClientExtensionResults().prf;
+        if (!r || !r.results) throw new Error("geen prf");
+        return r.results.first;
+      }
+      function knop(tekst, actie) { var b = document.createElement("button"); b.type = "button"; b.textContent = tekst; b.onclick = actie; formulier.insertBefore(b, melding); return b; }
+      var openen = knop("\u{1F446} Openen met vingerafdruk", async function () {
+        var v = lees(); if (!v) return;
+        try {
+          var k = await sleutel(await vraag(van64(v.id), van64(v.zout)));
+          invoer.value = new TextDecoder().decode(await crypto.subtle.decrypt({ name: "AES-GCM", iv: van64(v.iv) }, k, van64(v.data)));
+          formulier.requestSubmit();
+        } catch (e) { melding.textContent = "Vingerafdruk niet gelukt. Typ je wachtzin."; }
+      });
+      var instellen = knop("Vingerafdruk instellen", async function () {
+        var ww = invoer.value;
+        if (!ww) { melding.textContent = "Typ eerst je wachtzin en tik dan op Vingerafdruk instellen."; return; }
+        try {
+          var p = JSON.parse(document.getElementById("d").textContent), c = crypto.subtle;
+          var zout = willekeur(32);
+          var nieuw = await navigator.credentials.create({ publicKey: { rp: { name: "Vermogensplanning" }, user: { id: willekeur(16), name: "app", displayName: "Mijn app" }, challenge: willekeur(32), pubKeyCredParams: [{ type: "public-key", alg: -7 }, { type: "public-key", alg: -257 }], authenticatorSelection: { authenticatorAttachment: "platform", residentKey: "preferred", userVerification: "required" }, extensions: { prf: { eval: { first: zout } } } } });
+          var r = nieuw.getClientExtensionResults().prf;
+          var ruw = r && r.results ? r.results.first : await vraag(new Uint8Array(nieuw.rawId), zout);
+          melding.textContent = "Even geduld...";
+          var basis = await c.importKey("raw", new TextEncoder().encode(ww), "PBKDF2", false, ["deriveKey"]);
+          var kp = await c.deriveKey({ name: "PBKDF2", salt: van64(p.salt), iterations: p.iter, hash: "SHA-256" }, basis, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+          try { await c.decrypt({ name: "AES-GCM", iv: van64(p.iv) }, kp, van64(p.data)); } catch (e) { melding.textContent = "Wachtzin klopt niet. Vingerafdruk niet ingesteld."; return; }
+          var iv = willekeur(12);
+          var data = await c.encrypt({ name: "AES-GCM", iv: iv }, await sleutel(ruw), new TextEncoder().encode(ww));
+          localStorage.setItem("vp_vinger", JSON.stringify({ id: naar64(nieuw.rawId), zout: naar64(zout), iv: naar64(iv), data: naar64(data) }));
+          toonKnoppen();
+          melding.textContent = "Vingerafdruk staat aan. Tik op Openen met vingerafdruk.";
+        } catch (e) { melding.textContent = "Instellen lukt niet op dit toestel of in deze browser. Gebruik je wachtzin."; }
+      });
+      function toonKnoppen() { var aan = !!lees(); openen.style.display = aan ? "block" : "none"; instellen.style.display = aan ? "none" : "block"; }
+      toonKnoppen();
+    })();
+    var d = document.getElementById("d"), m = document.getElementById("m"), f = document.getElementById("f");
+    var un = function (s) { return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); };
+    // Toestel van het gezin (leeg bij de eerste keer): neemt elke nieuwere publicatie over.
+    // Hoofdtoestel (had al gegevens): wordt nooit overschreven, krijgt na 30 dagen een herinnering.
+    function bijwerken(bron, stand) {
+      var t = bron.match(/<script>\(function\(\)\{var d=(\{"inkomensplanning_.*?\});try\{Object\.keys\(d\)/);
+      if (!t || !stand) return null;
+      var nieuw = JSON.parse(t[1]), ls = localStorage, eigen = [];
+      for (var i = 0; i < ls.length; i++) if (ls.key(i).indexOf("inkomensplanning_") === 0) eigen.push(ls.key(i));
+      var rol = ls.getItem("vp_rol") || (eigen.length ? "hoofd" : "gezin");
+      ls.setItem("vp_rol", rol);
+      var datum = new Date(stand).toLocaleDateString("nl-NL");
+      if (rol === "gezin") {
+        if (Number(ls.getItem("vp_stand") || 0) < stand) {
+          eigen.forEach(function (k) { ls.removeItem(k); });
+          Object.keys(nieuw).forEach(function (k) { ls.setItem(k, nieuw[k]); });
+          ls.setItem("vp_stand", String(stand));
+        }
+        return { tekst: "Gezinsweergave. Gegevens van " + datum + ".", knop: true };
+      }
+      if (Date.now() - stand > 30 * 86400000) return { tekst: "Je gezin ziet de gegevens van " + datum + ". Tijd voor een nieuwe publicatie." };
+      return null;
+    }
+    function toon(m) {
+      var v = document.createElement("div");
+      v.style.cssText = "position:fixed;left:8px;right:8px;bottom:70px;z-index:2147483000;background:#fef3c7;color:#000;border-radius:10px;padding:10px;font:13px system-ui";
+      v.textContent = m.tekst + " ";
+      var knop = function (naam, actie) { var b = document.createElement("button"); b.textContent = naam; b.style.cssText = "text-decoration:underline;margin-left:8px"; b.onclick = actie; v.appendChild(b); };
+      if (m.knop) knop("Dit is mijn hoofdtoestel", function () { if (confirm("Dit toestel wordt dan niet meer automatisch bijgewerkt. Doorgaan?")) { localStorage.setItem("vp_rol", "hoofd"); v.remove(); } });
+      knop("Sluiten", function () { v.remove(); });
+      document.body.appendChild(v);
+    }
+    f.addEventListener("submit", async function (e) {
+      e.preventDefault(); m.textContent = "Even geduld...";
+      var ww = document.getElementById("w").value;
+      try {
+        var p = JSON.parse(d.textContent), c = crypto.subtle;
+        var basis = await c.importKey("raw", new TextEncoder().encode(ww), "PBKDF2", false, ["deriveKey"]);
+        var k = await c.deriveKey({ name: "PBKDF2", salt: un(p.salt), iterations: p.iter, hash: "SHA-256" }, basis, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+        var bron = new TextDecoder().decode(await c.decrypt({ name: "AES-GCM", iv: un(p.iv) }, k, un(p.data)));
+        var melding = bijwerken(bron, p.stand);
+        window.__appBron = bron; window.__ww = ww;
+        document.open(); document.write(bron); document.close();
+        if (melding) toon(melding);
+      } catch (x) { m.textContent = "Wachtzin klopt niet, of deze browser kan het bestand niet openen."; }
+    });
+  }
+  var naarBytes = function (s) { return Uint8Array.from(atob(s), function (c) { return c.charCodeAt(0); }); };
+  // Haalt de app uit de al gepubliceerde, versleutelde index.html in dezelfde map.
+  async function huidigeApp(ww) {
+    var r = await fetch("index.html?v=" + Date.now(), { cache: "no-store" });
+    if (!r.ok) throw new Error("niet gevonden");
+    var p = JSON.parse((await r.text()).match(/<script type="application\/json" id="d">([\s\S]*?)<\/script>/)[1]), c = crypto.subtle;
+    var basis = await c.importKey("raw", new TextEncoder().encode(ww), "PBKDF2", false, ["deriveKey"]);
+    var k = await c.deriveKey({ name: "PBKDF2", salt: naarBytes(p.salt), iterations: p.iter, hash: "SHA-256" }, basis, { name: "AES-GCM", length: 256 }, false, ["decrypt"]);
+    return new TextDecoder().decode(await c.decrypt({ name: "AES-GCM", iv: naarBytes(p.iv) }, k, naarBytes(p.data)));
+  }
+  // Vervangt de ingebouwde gegevens door die uit de back-up.
+  function metGegevens(bron, alles) {
+    var eind = "</scr" + "ipt>";
+    bron = bron.replace(/<script>\(function\(\)\{var d=\{"inkomensplanning_[\s\S]*?\/\* momentopname[^*]*\*\/<\/script>\n?/g, "");
+    var zaad = "<script>(function(){var d=" + JSON.stringify(alles).replace(/</g, "\\u003c") + ";try{Object.keys(d).forEach(function(k){if(window.localStorage.getItem(k)===null){window.localStorage.setItem(k,d[k]);}});}catch(e){}})();/* momentopname " + new Date().toISOString().slice(0, 10) + " */" + eind + "\n";
+    return bron.replace(/<body([^>]*)>/i, function (x) { return x + "\n" + zaad; });
+  }
+  var klok2;
+  $("oog2").addEventListener("click", function () { clearTimeout(klok2); var toon = $("a").type === "password"; $("a").type = $("b").type = toon ? "text" : "password"; if (toon) klok2 = setTimeout(function () { $("a").type = $("b").type = "password"; }, 5000); });
+  $("k").addEventListener("click", async function () {
+    var file = $("f").files[0], gf = $("g").files[0], ww = $("a").value, m = $("m");
+    if (!gf) { m.textContent = "Kies eerst je back-up."; return; }
+    if (ww.length < 16) { m.textContent = "Minstens 16 tekens."; return; }
+    if (ww !== $("b").value) { m.textContent = "De wachtzinnen zijn niet gelijk."; return; }
+    var gegevens;
+    try { gegevens = JSON.parse(await gf.text()); } catch (x) { m.textContent = "De back-up is niet te lezen."; return; }
+    if (!Object.keys(gegevens).some(function (k) { return k.indexOf("inkomensplanning_") === 0; })) { m.textContent = "Dit is geen back-up uit de app."; return; }
+    var bron;
+    try { bron = file ? await file.text() : await huidigeApp(ww); }
+    catch (x) { m.textContent = "De gepubliceerde app is niet te openen. Controleer de wachtzin, of kies het app-bestand."; return; }
+    if (bron.indexOf('id="root"') < 0) { m.textContent = "Dit is niet de leesbare app."; return; }
+    bron = metGegevens(bron, gegevens);
+    m.textContent = "Bezig...";
+    var c = crypto.subtle, salt = crypto.getRandomValues(new Uint8Array(16)), iv = crypto.getRandomValues(new Uint8Array(12)), iter = 600000;
+    var basis = await c.importKey("raw", new TextEncoder().encode(ww), "PBKDF2", false, ["deriveKey"]);
+    var k = await c.deriveKey({ name: "PBKDF2", salt: salt, iterations: iter, hash: "SHA-256" }, basis, { name: "AES-GCM", length: 256 }, false, ["encrypt"]);
+    var data = await c.encrypt({ name: "AES-GCM", iv: iv }, k, new TextEncoder().encode(bron));
+    var pak = JSON.stringify({ salt: b64(salt), iv: b64(iv), iter: iter, stand: Date.now(), data: b64(data) });
+    var eind = "</scr" + "ipt>";
+    var uit = '<!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="robots" content="noindex"><title>Beveiligd</title><style>body{font-family:system-ui,sans-serif;max-width:340px;margin:60px auto;padding:0 20px}input,button{display:block;width:100%;box-sizing:border-box;margin:8px 0;padding:12px;font-size:16px}</style></head><body><form id="f"><h2>Beveiligd</h2><input type="password" id="w" placeholder="Wachtzin" autocomplete="current-password"><button type="button" id="oog">\uD83D\uDC41 Toon zin</button><button>Openen</button><p id="m"></p></form><script type="application/json" id="d">' + pak + eind + '<script>(' + lader.toString() + ')();' + eind + '</body></html>';
+    var a = document.createElement("a");
+    a.href = URL.createObjectURL(new Blob([uit], { type: "text/html" }));
+    a.download = "index.html"; document.body.appendChild(a); a.click(); a.remove();
+    m.textContent = "Klaar. Zet alleen dit nieuwe index.html online.";
+  });
+})();
+</script>
+</body></html>
