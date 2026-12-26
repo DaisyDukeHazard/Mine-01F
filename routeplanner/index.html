@@ -142,16 +142,23 @@ db.ritten=db.ritten||[];              // afgemelde routes met kilometers
 db.bewaar.rit=db.bewaar.rit??7;
 db.cao={...CAO,...db.cao};
 db.uitval=db.uitval||[];              // ziekmeldingen tijdens een route
-db.ritten=db.ritten.filter(x=>x.dag>=plusMaanden(vandaag,-12*db.bewaar.rit));
 let cache={};
+/* Automatisch opschonen bij openen. Fiscaal: hele kalenderjaren na het jaar van de gegevens. */
+function opschonen(){
+  const jaar=+vandaag.slice(0,4), grensC=plusMaanden(vandaag,-db.bewaar.client), grensM=plusMaanden(vandaag,-db.bewaar.mw), grensLog=plusMaanden(vandaag,-60);
+  db.ritten=db.ritten.filter(x=>+x.dag.slice(0,4)+db.bewaar.rit>=jaar);
+  db.log=db.log.filter(l=>!l.d||l.d>=grensLog);
+  db.los=db.los.filter(l=>l.cid||l.dag>=grensC);                 // losse afspraak zonder cliëntkaart
+  db.uitval=db.uitval.filter(u=>u.dag>=grensM);                  // ziekmeldingen
+  db.staff.forEach(s=>s.ziek=s.ziek.filter(d=>d>=grensM));
+}
 function bewaar(wat){
   if(wat) logboek(wat);
   cache={};
   try{ localStorage.setItem(KEY, JSON.stringify(db)); }catch(e){}
 }
 function logboek(wat){
-  db.log.unshift({t:new Date().toLocaleString("nl-NL"), wie:ui.rol==="B"?"beheer":(mwById(ui.mw)?.naam||"medewerker"), wat});
-  db.log.length=Math.min(db.log.length,200);
+  db.log.unshift({d:iso(new Date()), t:new Date().toLocaleString("nl-NL"), wie:ui.rol==="B"?"beheer":(mwById(ui.mw)?.naam||"medewerker"), wat});
 }
 const mwById=id=>db.staff.find(s=>s.id===id);
 const clById=id=>db.clients.find(c=>c.id===id);
@@ -726,6 +733,14 @@ function schermAvg(){
   <label class="veld">Kilometerregistratie: jaren<input type="number" min="1" id="br" value="${db.bewaar.rit}"></label></div>
   <p class="klein">Kilometerregels (datum, naam, tijden, km; geen cliëntnamen) blijven ook na uit dienst bewaard, omdat ze bij de financiële administratie kunnen horen.</p>
   <p class="klein">Sleutelinfo wordt direct gewist zodra "Einde zorg" wordt vastgelegd.</p></div>
+  <div class="kaart"><h3>Overzicht bewaartermijnen</h3><div class="tabel"><table><tr><th>Gegevens</th><th>Termijn</th><th>Grondslag</th><th>In deze demo</th></tr>
+  <tr><td>Kilometers en gewerkte tijden</td><td>7 jaar (na het kalenderjaar)</td><td>Fiscale bewaarplicht</td><td>automatisch</td></tr>
+  <tr><td>Logboek (wie bekeek of wijzigde wat)</td><td>minimaal 5 jaar</td><td>NEN 7513, wettelijk vastgesteld</td><td>automatisch</td></tr>
+  <tr><td>Cliëntgegevens in de planner</td><td>${db.bewaar.client} maanden</td><td>AVG: niet langer dan nodig (eigen keuze)</td><td>knop "Nu verwijderen"</td></tr>
+  <tr><td>Medewerker en ziekmeldingen</td><td>${db.bewaar.mw} maanden</td><td>AVG (eigen keuze)</td><td>ziekmeldingen automatisch, medewerker met knop</td></tr>
+  <tr><td>Zorgdossier</td><td>in regel 20 jaar</td><td>WGBO</td><td>staat niet in de planner</td></tr>
+  <tr><td>Loonadministratie / loonheffingsverklaring en ID-kopie</td><td>7 jaar / 5 jaar</td><td>Belastingwet</td><td>staat niet in de planner</td></tr></table></div>
+  <p class="klein">Gaat Lincare de planner gebruiken als bewijs voor facturen of declaraties, dan hoort die informatie bij de administratie en geldt ook 7 jaar.</p></div>
   <div class="kaart"><h3>Verwijderlijst</h3>${verlopen().map(v=>`<div class="stop"><span style="flex:1">${esc(v.naam)} – verwijderen vanaf ${nl(v.weg)}</span><button class="r" data-a="wis" data-v="${v.soort},${v.id}">Nu verwijderen</button></div>`).join("")||"<p class='klein'>Niets in de wachtrij.</p>"}</div>
   <div class="kaart"><h3>Stappenplan naar een veilige werkversie</h3><ol>
   <li><b>Afspraken:</b> eigenaar, beheer, kosten, aansprakelijkheid en verwerkersovereenkomsten.</li>
@@ -867,7 +882,7 @@ const ACT={
   ziek:v=>{const s=mwById(+v), i=s.ziek.indexOf(ui.dag); if(i<0) s.ziek.push(ui.dag); else s.ziek.splice(i,1); delete db.hand[ui.dag+"o"]; delete db.hand[ui.dag+"a"]; bewaar((i<0?"Ziek: ":"Beter: ")+s.naam+" "+nl(ui.dag));},
   wis:v=>{const [soort,id]=v.split(","); if(!confirm("Definitief verwijderen? Dit kan niet terug.")) return;
     if(soort==="c"){ db.clients=db.clients.filter(c=>c.id!==+id); db.los=db.los.filter(l=>l.cid!==+id); }
-    else { db.staff=db.staff.filter(s=>s.id!==+id); db.los.forEach(l=>{if(l.mw===+id) l.mw=0}); }
+    else { db.staff=db.staff.filter(s=>s.id!==+id); db.uitval=db.uitval.filter(u=>u.mw!==+id); db.los.forEach(l=>{if(l.mw===+id) l.mw=0}); }
     db.hand={}; bewaar("Gegevens verwijderd ("+(soort==="c"?"cliënt":"medewerker")+" nr. "+id+")");},
   sleutel:v=>{ui.open[v]=true; logboek("Sleutelinfo bekeken, bezoek "+v); try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}},
   reset:()=>{if(confirm("Alle wijzigingen in de demo wissen?")){db=demo(); bewaar();}}
@@ -906,6 +921,7 @@ document.addEventListener("change",e=>{
       const doel=p.routes[n].seq.slice(), k=p.routes[i].seq[j];
       let pos=doel.findIndex(x=>x.tijd>k.tijd); r[n].ids.splice(pos<0?doel.length:pos,0,id);});}
 });
+opschonen();
 teken();
 </script>
 </body>
