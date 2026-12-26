@@ -146,6 +146,9 @@ db.bewaar.rit=db.bewaar.rit??7;
 db.cao={...CAO,...db.cao};
 db.uitval=db.uitval||[];              // ziekmeldingen tijdens een route
 db.tijdsig=db.tijdsig||[];            // zorgtijd past niet
+db.toegang=db.toegang||[];            // door medewerker gewijzigde aanbel-/toegangsafspraken
+db.storing=db.storing||[];            // storingen aan auto's van de zaak
+db.autos=db.autos||[{id:1,kenteken:"DEMO-01",actief:true},{id:2,kenteken:"DEMO-02",actief:true},{id:3,kenteken:"DEMO-03",actief:true}];
 let cache={};
 /* Automatisch opschonen bij openen. Fiscaal: hele kalenderjaren na het jaar van de gegevens. */
 function opschonen(){
@@ -155,6 +158,8 @@ function opschonen(){
   db.los=db.los.filter(l=>l.cid||l.dag>=grensC);                 // losse afspraak zonder cliëntkaart
   db.uitval=db.uitval.filter(u=>u.dag>=grensM);                  // ziekmeldingen
   db.tijdsig=db.tijdsig.filter(t=>t.dag>=grensC);
+  db.toegang=db.toegang.filter(t=>!t.klaar||t.dag>=grensC);
+  db.storing=db.storing.filter(t=>!t.klaar||t.dag>=grensM);
   db.staff.forEach(s=>s.ziek=s.ziek.filter(d=>d>=grensM));
 }
 function bewaar(wat){
@@ -163,7 +168,7 @@ function bewaar(wat){
   try{ localStorage.setItem(KEY, JSON.stringify(db)); }catch(e){}
 }
 function logboek(wat){
-  db.log.unshift({d:iso(new Date()), t:new Date().toLocaleString("nl-NL"), wie:ui.rol==="M"?(mwById(ui.mw)?.naam||"medewerker"):beheerder(), wat});
+  db.log.unshift({d:iso(new Date()), ts:new Date().toISOString(), t:new Date().toLocaleString("nl-NL"), wie:ui.rol==="M"?(mwById(ui.mw)?.naam||"medewerker"):beheerder(), wat});
 }
 const beheerder=()=>ui.rol==="C"?"Beheer 2":"Beheer 1";
 const mwById=id=>db.staff.find(s=>s.id===id);
@@ -399,14 +404,14 @@ const meldingen=(dag,mw)=>(signalen(dag)[mw]?.meld||[]).filter(m=>m.d===dagNr(da
 const meldHtml=l=>l.map(m=>`<div class="${m.soort==="Let op"?"letop":"waarsch"}"><b>${m.soort}:</b> ${esc(m.tekst)}</div>`).join("");
 
 /* ---------- schermen ---------- */
-const ui={rol:"B",tab:"plan",dag:volgendeMaandag,dp:"o",mw:1,open:{}};
-const TABS={plan:"Planning",cl:"Cliënten",mw:"Personeel",week:"Weekoverzicht",rooster:"Rooster 4 weken",km:"Kilometers",ort:"ORT-uren",cao:"Cao-regels",io:"Import / export",help:"Handleiding",av:"Privacy (AVG)"};
+const ui={rol:"B",tab:"plan",log:{wie:"",van:"",tot:"",inzage:false},dag:volgendeMaandag,dp:"o",mw:1,open:{}};
+const TABS={plan:"Planning",cl:"Cliënten",mw:"Personeel",week:"Weekoverzicht",auto:"Auto's",logb:"Logboek",rooster:"Rooster 4 weken",km:"Kilometers",ort:"ORT-uren",cao:"Cao-regels",io:"Import / export",help:"Handleiding",av:"Privacy (AVG)"};
 function teken(){
   $("#titel").textContent="Routeplanner wijkverpleging"+(ORG?" – "+ORG:"");
   $("#rolB").className=ui.rol==="B"?"aan":""; $("#rolC").className=ui.rol==="C"?"aan":""; $("#rolM").className=ui.rol==="M"?"aan":"";
   $("#nav").hidden=ui.rol==="M";
   $("#nav").innerHTML=Object.entries(TABS).map(([k,v])=>`<button data-a="tab" data-v="${k}" class="${ui.tab===k?"aan":""}">${v}</button>`).join("");
-  $("#main").innerHTML= ui.rol==="M"?schermApp():{plan:schermPlan,cl:schermCl,mw:schermMw,week:schermWeek,rooster:schermRooster,km:schermKm,ort:schermOrt,cao:schermCao,io:schermIo,help:schermHelp,av:schermAvg}[ui.tab]();
+  $("#main").innerHTML= ui.rol==="M"?schermApp():{plan:schermPlan,cl:schermCl,mw:schermMw,week:schermWeek,auto:schermAuto,logb:schermLog,rooster:schermRooster,km:schermKm,ort:schermOrt,cao:schermCao,io:schermIo,help:schermHelp,av:schermAvg}[ui.tab]();
 }
 function kaartSvg(routes){
   const pt=[{x:0,y:0},{x:10,y:8},...routes.flatMap(r=>[r.mw.thuis||BASIS,...r.seq])];
@@ -440,6 +445,8 @@ function schermPlan(){
   ${uitvalBlok()}
   ${controleBlok()}
   ${tijdBlok()}
+  ${toegangBlok()}
+  ${storingBlok()}
   ${losBuiten()}
   <div class="kaart">${kaartSvg(p.routes)}</div>
   <div class="raster">${p.routes.map((r,i)=>routeKaart(r,i,res[i],p)).join("")||"<p>Geen bezoeken of geen personeel op deze dag.</p>"}</div>`;
@@ -526,30 +533,33 @@ function schermWeek(){
   <p class="klein">Geteld: werktijd op de routes, vaste overige uren en ziekte. Wie in het saldo achterloopt, krijgt als eerste weer routes. Vakantie en verlof zitten er nog niet in.</p>`;
 }
 const rit=(dag,dp,mw)=>db.ritten.find(x=>x.dag===dag&&x.dp===dp&&x.mw===mw);
-const autoNaam=a=>a==="zaak"?"Auto "+(ORG||"van de zaak"):"Eigen auto";
+const autoNaam=(a,kt)=>a==="zaak"?"Auto "+(ORG||"van de zaak")+(kt?" "+kt:""):"Eigen auto";
+const onveilig=id=>db.storing.some(t=>!t.klaar&&t.auto===id&&t.onveilig);
+const actieveAutos=()=>db.autos.filter(a=>a.actief);
 function ritTekst(dag,dp,mw){ const x=rit(dag,dp,mw); if(!x) return "";
-  return ` · <b>${x.eind==null?"onderweg":"afgemeld "+hm(x.eind)+", "+x.km+" km"} (${esc(autoNaam(x.auto))})</b>`; }
+  return ` · <b>${x.eind==null?"onderweg":"afgemeld "+hm(x.eind)+", "+x.km+" km"} (${esc(autoNaam(x.auto,x.kenteken))})</b>`; }
 const routeVan=dp=>week(ui.dag).dagen[ui.dag][dp].routes.find(r=>r.mw.id===ui.mw);
 function startForm(dp){
   const r=routeVan(dp); if(!r) return;
   const dag=ui.dag, mw=r.mw;
   form("Start route",
     `<p class="klein">Starttijd ${hm(db.start[dp])}. Met welke auto rijd je?</p>
-     <p><label><input type="radio" name="auto" value="zaak" required> ${esc(autoNaam("zaak"))}</label><br>
-     <label><input type="radio" name="auto" value="eigen"> Eigen auto</label></p>
+     <p>${actieveAutos().map(a=>`<label><input type="radio" name="auto" value="${a.id}" required ${onveilig(a.id)?"disabled":""}> ${esc(autoNaam("zaak",a.kenteken))}${onveilig(a.id)?" (niet gebruiken: storing)":db.storing.some(t=>!t.klaar&&t.auto===a.id)?" (let op: storing gemeld)":""}</label><br>`).join("")}
+     <label><input type="radio" name="auto" value="eigen" required> Eigen auto</label></p>
      ${veld("Kilometerstand bij start (alleen "+esc(autoNaam("zaak"))+", mag leeg)","stand","","number","min=0 step=1")}`,
     f=>{
       if(rit(dag,dp,mw.id)) return "Deze route is al gestart.";
-      const auto=f.get("auto"), stand=auto==="zaak"&&f.get("stand")?+f.get("stand"):null;
-      db.ritten.push({id:db.nid++,dag,dp,mw:mw.id,naam:mw.naam,auto,standStart:stand,start:db.start[dp],eind:null});
-      bewaar("Start route "+nl(dag)+" "+NAAM[dp]+" ("+autoNaam(auto)+")");
+      const keus=f.get("auto"), wagen=db.autos.find(a=>a.id===+keus), auto=wagen?"zaak":"eigen", stand=wagen&&f.get("stand")?+f.get("stand"):null;
+      if(wagen&&db.ritten.some(x=>x.dag===dag&&x.dp===dp&&x.autoId===wagen.id&&x.eind==null)) return "Deze auto is al in gebruik. Kies een andere.";
+      db.ritten.push({id:db.nid++,dag,dp,mw:mw.id,naam:mw.naam,auto,autoId:wagen?.id,kenteken:wagen?.kenteken,standStart:stand,start:db.start[dp],eind:null});
+      bewaar("Start route "+nl(dag)+" "+NAAM[dp]+" ("+autoNaam(auto,wagen?.kenteken)+")");
     });
 }
 function ritForm(dp){
   const r=routeVan(dp), open=rit(ui.dag,dp,ui.mw); if(!r||!open||open.eind!=null) return;
   const x=reken(r.seq,dp,r.mw), nu=new Date(), dag=ui.dag;
   form("Einde route",
-    `<p class="klein">${esc(autoNaam(open.auto))}. Meld af bij vertrek vanaf het laatste adres. Kilometers tellen vanaf thuis; de rit naar huis telt niet mee.</p>
+    `<p class="klein">${esc(autoNaam(open.auto,open.kenteken))}. Meld af bij vertrek vanaf het laatste adres. Kilometers tellen vanaf thuis; de rit naar huis telt niet mee.</p>
      <div class="rij">${veld("Vertrektijd laatste adres","eind",hm(nu.getHours()*60+nu.getMinutes()),"time","required")}${veld("Gereden km","km",Math.round(x.km),"number","min=0 max=500 step=1 required")}</div>
      ${open.standStart!=null?veld("Kilometerstand nu (start: "+open.standStart+")","stand","","number","min="+open.standStart+" step=1"):""}`,
     f=>{
@@ -599,15 +609,15 @@ function schermKm(){
   <h2>Vergoeding eigen auto (cao, incl. rit naar huis)</h2><div class="tabel"><table><tr><th>Naam</th><th>Km</th><th>Netto in euro</th></tr>
   ${vergoeding(maand).map(p=>`<tr><td>${esc(p.naam)}</td><td>${p.km}</td><td>${Math.round(p.euro).toLocaleString("nl-NL")}</td></tr>`).join("")||"<tr><td colspan=3>Nog geen ritten met eigen auto.</td></tr>"}</table></div>
   <h2>Per route</h2><div class="tabel"><table><tr><th>Datum</th><th>Route</th><th>Naam</th><th>Auto</th><th>Start</th><th>Einde (gepland)</th><th>Km (geschat)</th><th>Waarvan thuis → 1e adres</th><th>Extra: naar huis (geschat)</th><th>Tellerstand</th><th></th></tr>
-  ${l.map(x=>`<tr><td>${nl(x.dag)}</td><td>${NAAM[x.dp]}</td><td>${esc(x.naam)}</td><td>${esc(autoNaam(x.auto))}</td><td>${hm(x.start)}</td>
+  ${l.map(x=>`<tr><td>${nl(x.dag)}</td><td>${NAAM[x.dp]}</td><td>${esc(x.naam)}</td><td>${esc(autoNaam(x.auto,x.kenteken))}</td><td>${hm(x.start)}</td>
     <td>${x.eind==null?"onderweg":hm(x.eind)+" ("+hm(x.planEind)+")"}</td><td>${x.eind==null?"":"<b>"+x.km+"</b> ("+x.planKm+")"}</td><td>${x.thuisKm??""}</td><td>${x.terugKm??""}</td>
     <td>${x.standStart!=null?x.standStart+" – "+(x.standEind??"…"):""}</td><td><button class="r" data-a="ritweg" data-v="${x.id}">Heropen</button></td></tr>`).join("")}</table></div>`;
 }
 function csv(){
   const veilig=v=>'"'+String(v).replace(/^([=+\-@])/,"'$1").replace(/"/g,'""')+'"';
   const maand=ui.dag.slice(0,7);
-  const rijen=[["Datum","Route","Naam","Auto","Start","Einde","Geschatte km","Gereden km","Thuis-1e adres (geschat)","Naar huis, niet in gereden km (geschat)","Stand start","Stand einde"],
-    ...db.ritten.filter(x=>x.dag.startsWith(maand)&&x.eind!=null).map(x=>[nl(x.dag),NAAM[x.dp],x.naam,autoNaam(x.auto),hm(x.start),hm(x.eind),x.planKm,x.km,x.thuisKm,x.terugKm??"",x.standStart??"",x.standEind??""])];
+  const rijen=[["Datum","Route","Naam","Auto","Kenteken","Start","Einde","Geschatte km","Gereden km","Thuis-1e adres (geschat)","Naar huis, niet in gereden km (geschat)","Stand start","Stand einde"],
+    ...db.ritten.filter(x=>x.dag.startsWith(maand)&&x.eind!=null).map(x=>[nl(x.dag),NAAM[x.dp],x.naam,autoNaam(x.auto),x.kenteken??"",hm(x.start),hm(x.eind),x.planKm,x.km,x.thuisKm,x.terugKm??"",x.standStart??"",x.standEind??""])];
   const a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob(["\ufeff"+rijen.map(r=>r.map(veilig).join(";")).join("\r\n")],{type:"text/csv"}));
   a.download="kilometers-"+maand+".csv"; a.click(); URL.revokeObjectURL(a.href);
@@ -757,8 +767,8 @@ function schermHelp(){
   blok("Nieuwe cliënt",["Ga naar Cliënten en kies Intake.","Vul per zorgmoment dagdeel, zorgcode, voorkeurstijd, marge, zorgtijd en dagen in.","Noteer alleen de toegangsinformatie die nodig is.","Stopt de zorg, kies dan Einde zorg."])+
   blok("Personeel",["Ga naar Personeel en kies In dienst, Wijzig of Uit dienst.","Zet Achtervang aan voor wie alleen gaten vult.","Meld ziekte bij de gekozen datum: de routes worden opnieuw berekend."])+
   blok("Planning",["Kies datum en ochtend of avond.","Controleer rode meldingen en 'Niet ingepland'.","Verschuif bezoeken met de pijlen, of kies een andere route of medewerker.","Signalen blokkeren niet. Ze zijn bedoeld om bewust te kiezen."])+
-  blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers.","Word je ziek onderweg: druk op Ziek melden en bel ook even. Meer kun je als medewerker niet wijzigen.","Past de zorgtijd niet: druk bij de cliënt op Zorgtijd past niet. De planning verandert pas als beheer dat doet."])+
-  blok("Beheer per maand",["Ga naar Kilometers, controleer en exporteer.","Loop de verwijderlijst na bij Privacy (AVG).","Controleer of de cao-regels nog geldig zijn."]);
+  blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers.","Word je ziek onderweg: druk op Ziek melden en bel ook even. Is aanbellen of toegang anders: druk bij de cliënt op Aanbellen / toegang wijzigen.","Storing aan een auto van de zaak: druk op Storing auto melden en kies het kenteken. Onveilig? Bel meteen.","Past de zorgtijd niet: druk bij de cliënt op Zorgtijd past niet. De planning verandert pas als beheer dat doet."])+
+  blok("Beheer per maand",["Ga naar Logboek voor een uitdraai van alle aanpassingen per gebruiker.","Ga naar Kilometers, controleer en exporteer.","Loop de verwijderlijst na bij Privacy (AVG).","Controleer of de cao-regels nog geldig zijn."]);
 }
 function verlopen(){
   const c=db.clients.filter(c=>c.einde).map(c=>({soort:"c",id:c.id,naam:c.naam,weg:plusMaanden(c.einde,db.bewaar.client)}));
@@ -812,10 +822,12 @@ function schermApp(){
     <span class="tag">${regCode(s.k.code)}</span>${regNaam(s.k.code)} (${s.k.duur} min)${losTag(s.k)}${nogControle(s.k.cid)&&!s.k.los?`<div class="waarsch">Zorg nog niet gecontroleerd. ${nogControle(s.k.cid).oud?"Eerder: "+esc(nogControle(s.k.cid).oud.join("; ")):"Nieuwe cliënt"}. Twijfel je? Bel eerst.</div>`:""}
     ${s.k.bijz?`<div class="laat">⚠ ${esc(s.k.bijz)}</div>`:""}
     ${s.k.sleutel?(ui.open[s.k.id]?`<div>🔑 ${esc(s.k.sleutel)}</div>`:`<div><button data-a="sleutel" data-v="${s.k.id}">🔑 Toon toegang</button></div>`):""}
+    ${s.k.cid?`<div><button data-a="toegang" data-v="${s.k.cid}">✎ Aanbellen / toegang wijzigen</button></div>`:""}
     <div>${gemeld(s.k)?"✔ Signaal zorgtijd gegeven":`<button data-a="tijdsig" data-v="${s.k.id}">⏱ Zorgtijd past niet</button>`}</div></div>`).join("")+
     appKnop(m.dp)).join("")}
   ${extra.map(l=>`<div class="kaart"><div class="tijd">${hm(l.tijd)}</div><b>${esc(clById(l.cid)?.naam||l.naam)}</b><br>${esc(clById(l.cid)?.adres||l.adres)}<br>Losse afspraak · ${regCode(l.code)} (${l.duur} min)</div>`).join("")}
-  ${!mijn.length&&!extra.length?"<p>Geen route op deze dag.</p>":""}</div></div>`;
+  ${!mijn.length&&!extra.length?"<p>Geen route op deze dag.</p>":""}
+  <p><button style="width:100%" data-a="storing">🚗 Storing auto melden</button></p></div></div>`;
 }
 
 /* ---------- formulieren ---------- */
@@ -907,6 +919,77 @@ function tijdBlok(){
   return `<div class="waarsch"><b>Zorgtijd past niet (${l.length})</b>${l.map(t=>`<div>${esc(t.naam)}: gepland ${t.gepland} min, nodig ${t.werkelijk} min. ${esc(t.reden)} (${esc(t.door)}, ${nl(t.dag)})${aantal(t.cid)>=3?' <b>Al 3 keer of vaker: bespreek met de wijkverpleegkundige.</b>':""}
     ${t.cid?`<button data-a="clform" data-v="${t.cid}">Pas zorg aan</button>`:""} <button data-a="tijdklaar" data-v="${t.id}">Afgehandeld</button></div>`).join("")}</div>`;
 }
+/* ---------- aanbellen / toegang door medewerker: direct zichtbaar, beheer kijkt na ---------- */
+function toegangForm(cid){
+  const c=clById(cid); if(!c||c.einde&&ui.dag>c.einde) return;
+  logboek("Sleutelinfo bekeken (wijzigen): "+c.naam);
+  form("Aanbellen / toegang: "+esc(c.naam),
+    `${veld("Afspraak (bijv. 2x bellen, achterom, sleutelkluis)","sleutel",c.sleutel,"text",'maxlength="200"')}
+     <p class="klein">Alleen wat nodig is om binnen te komen. Geen medische gegevens.</p>`,
+    f=>{
+      const nieuw=f.get("sleutel").trim(); if(nieuw===c.sleutel) return "Er is niets gewijzigd.";
+      const eerder=db.toegang.find(t=>t.cid===c.id&&!t.klaar);
+      db.toegang=db.toegang.filter(t=>t!==eerder);
+      db.toegang.push({id:db.nid++,cid:c.id,naam:c.naam,dag:vandaag,door:mwById(ui.mw).naam,oud:eerder?eerder.oud:c.sleutel,klaar:""});
+      c.sleutel=nieuw; bewaar("Aanbellen/toegang gewijzigd: "+c.naam);     // codes komen niet in het logboek
+    });
+}
+function toegangBlok(){
+  const l=db.toegang.filter(t=>!t.klaar);
+  return l.length?`<div class="letop"><b>Aanbellen / toegang gewijzigd (${l.length}):</b>${l.map(t=>`<div>${esc(t.naam)}, door ${esc(t.door)} op ${nl(t.dag)}. Nu: ${esc(clById(t.cid)?.sleutel||"leeg")} · was: ${esc(t.oud||"leeg")} <button data-a="toegangok" data-v="${t.id}">Gezien</button></div>`).join("")}</div>`:"";
+}
+/* ---------- auto's en storingen ---------- */
+function storingForm(){
+  if(!actieveAutos().length) return alert("Er staan nog geen auto's in de app.");
+  form("Storing auto melden",
+    `${keuze("Kenteken","auto",actieveAutos().map(a=>[a.id,a.kenteken]),db.ritten.find(x=>x.mw===ui.mw&&x.dag===ui.dag&&x.eind==null)?.autoId)}
+     ${veld("Wat is er aan de hand","tekst","","text",'required maxlength="200"')}
+     <p><label><input type="checkbox" name="onveilig"> Niet veilig om mee te rijden</label></p>
+     <p class="klein">Is het onveilig of sta je stil: bel ook meteen. De app stuurt in deze demo geen bericht.</p>`,
+    f=>{
+      const a=db.autos.find(a=>a.id===+f.get("auto")), tekst=f.get("tekst").trim();
+      if(!tekst) return "Omschrijf de storing.";
+      db.storing.push({id:db.nid++,auto:a.id,kenteken:a.kenteken,dag:vandaag,door:mwById(ui.mw).naam,tekst,onveilig:!!f.get("onveilig"),klaar:""});
+      bewaar("Storing gemeld "+a.kenteken+": "+tekst);
+    });
+}
+const storingRegel=t=>`<div><b>${esc(t.kenteken)}</b> ${t.onveilig?'<span class="tag laat">niet veilig</span>':""} ${esc(t.tekst)} (${esc(t.door)}, ${nl(t.dag)}) ${t.klaar?"✔ verholpen ("+esc(t.klaar)+")":`<button data-a="storingok" data-v="${t.id}">Verholpen</button>`}</div>`;
+function storingBlok(){
+  const l=db.storing.filter(t=>!t.klaar);
+  return l.length?`<div class="waarsch"><b>Storingen auto's (${l.length})</b>${l.map(storingRegel).join("")}</div>`:"";
+}
+function autoForm(){
+  form("Auto toevoegen", veld("Kenteken","kt","","text",'required maxlength="10"'),
+    f=>{
+      const kt=f.get("kt").trim().toUpperCase();
+      if(!kt) return "Vul een kenteken in.";
+      if(db.autos.some(a=>a.kenteken===kt)) return "Dit kenteken staat er al.";
+      db.autos.push({id:db.nid++,kenteken:kt,actief:true}); bewaar("Auto toegevoegd: "+kt);
+    });
+}
+function schermAuto(){
+  return `<div class="balk"><button class="p" data-a="autoform">+ Auto</button></div>
+  <div class="tabel"><table><tr><th>Kenteken</th><th>Status</th><th></th></tr>
+  ${db.autos.map(a=>`<tr><td><b>${esc(a.kenteken)}</b></td><td>${!a.actief?"uit gebruik":onveilig(a.id)?'<span class="laat">niet gebruiken</span>':db.storing.some(t=>!t.klaar&&t.auto===a.id)?"storing gemeld":"in orde"}</td><td><button data-a="autoaan" data-v="${a.id}">${a.actief?"Uit gebruik":"Weer in gebruik"}</button></td></tr>`).join("")}</table></div>
+  <h2>Meldingen</h2><div class="kaart">${[...db.storing].reverse().map(storingRegel).join("")||"<p class='klein'>Geen storingen gemeld.</p>"}</div>`;
+}
+/* ---------- logboek: uitdraai van mutaties per gebruiker ---------- */
+function logRegels(){
+  const f=ui.log;
+  return db.log.filter(l=>(!f.wie||l.wie===f.wie)&&(!f.van||l.d>=f.van)&&(!f.tot||l.d<=f.tot)&&(f.inzage||!l.wat.startsWith("Sleutelinfo bekeken")));
+}
+const logTijd=l=>l.ts?new Date(l.ts).toLocaleString("nl-NL",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit",second:"2-digit"}):l.t;
+function schermLog(){
+  const f=ui.log, l=logRegels(), wie=[...new Set(db.log.map(x=>x.wie))].sort();
+  return `<div class="balk"><label>Gebruiker <select id="logwie"><option value="">alle gebruikers</option>${wie.map(w=>`<option ${w===f.wie?"selected":""}>${esc(w)}</option>`).join("")}</select></label>
+    <label>Van <input type="date" id="logvan" value="${f.van}"></label><label>t/m <input type="date" id="logtot" value="${f.tot}"></label>
+    <label><input type="checkbox" id="loginzage" ${f.inzage?"checked":""}> ook inzage</label>
+    <button class="p" data-a="logcsv">Uitdraai (CSV)</button><button data-a="print">Afdrukken</button></div>
+  <p class="klein">${l.length} regels${l.length>500?", op het scherm de nieuwste 500; de CSV bevat alles":""}.</p>
+  <div class="tabel"><table><tr><th>Tijdstip</th><th>Gebruiker</th><th>Aanpassing</th></tr>
+  ${l.slice(0,500).map(x=>`<tr><td>${esc(logTijd(x))}</td><td>${esc(x.wie)}</td><td>${esc(x.wat)}</td></tr>`).join("")}</table></div>`;
+}
+const logCsv=()=>download("logboek-"+(ui.log.wie||"allen").replace(/[^\w-]+/g,"_")+"-"+vandaag+".csv",[["Tijdstip","Gebruiker","Aanpassing"],...logRegels().map(x=>[logTijd(x),x.wie,x.wat])]);
 /* ---------- adres ophalen bij PDOK (overheid); alleen postcode en huisnummer gaan mee ---------- */
 const PDOK="https://api.pdok.nl/bzk/locatieserver/search/v3_1/free";
 function naarKm(lat,lon){                       // eerste echte adres wordt midden op de kaart
@@ -1002,15 +1085,22 @@ const ACT={
   roostercsv:roosterCsv,
   controle:v=>controleForm(+v),
   tijdsig:v=>tijdForm(v),
+  toegang:v=>toegangForm(+v),
+  toegangok:v=>{const t=db.toegang.find(t=>t.id===+v); if(!t) return; t.klaar=beheerder()+" "+vandaag; t.oud=""; bewaar("Wijziging toegang gezien: "+t.naam);},
+  storing:storingForm,
+  storingok:v=>{const t=db.storing.find(t=>t.id===+v); if(!t) return; t.klaar=beheerder()+" "+nl(vandaag); bewaar("Storing verholpen "+t.kenteken+": "+t.tekst);},
+  autoform:autoForm,
+  autoaan:v=>{const a=db.autos.find(a=>a.id===+v); if(!a) return; a.actief=!a.actief; bewaar((a.actief?"Auto weer in gebruik: ":"Auto uit gebruik: ")+a.kenteken);},
+  logcsv:logCsv,
   tijdklaar:v=>{const t=db.tijdsig.find(t=>t.id===+v); if(!t) return; t.klaar=beheerder()+" "+vandaag; bewaar("Signaal zorgtijd afgehandeld: "+t.naam);},
   mwform:v=>mwForm(+v),
   cleinde:v=>{const c=clById(+v); form("Einde zorg: "+esc(c.naam), veld("Laatste zorgdag","d",vandaag,"date","required"),
-    f=>{c.einde=f.get("d"); c.sleutel=""; db.hand={}; bewaar("Einde zorg: "+c.naam+" (sleutelinfo gewist)");});},
+    f=>{c.einde=f.get("d"); c.sleutel=""; db.toegang=db.toegang.filter(t=>t.cid!==c.id); db.hand={}; bewaar("Einde zorg: "+c.naam+" (sleutelinfo gewist)");});},
   uit:v=>{const s=mwById(+v); form("Uit dienst: "+esc(s.naam), veld("Laatste werkdag","d",vandaag,"date","required"),
     f=>{s.uit=f.get("d"); db.clients.forEach(c=>{if(c.vast===s.id)c.vast=0}); db.hand={}; bewaar("Uit dienst: "+s.naam);});},
   ziek:v=>{const s=mwById(+v), i=s.ziek.indexOf(ui.dag); if(i<0) s.ziek.push(ui.dag); else s.ziek.splice(i,1); delete db.hand[ui.dag+"o"]; delete db.hand[ui.dag+"a"]; bewaar((i<0?"Ziek: ":"Beter: ")+s.naam+" "+nl(ui.dag));},
   wis:v=>{const [soort,id]=v.split(","); if(!confirm("Definitief verwijderen? Dit kan niet terug.")) return;
-    if(soort==="c"){ db.clients=db.clients.filter(c=>c.id!==+id); db.los=db.los.filter(l=>l.cid!==+id); db.tijdsig=db.tijdsig.filter(t=>t.cid!==+id); }
+    if(soort==="c"){ db.clients=db.clients.filter(c=>c.id!==+id); db.los=db.los.filter(l=>l.cid!==+id); db.tijdsig=db.tijdsig.filter(t=>t.cid!==+id); db.toegang=db.toegang.filter(t=>t.cid!==+id); }
     else { db.staff=db.staff.filter(s=>s.id!==+id); db.uitval=db.uitval.filter(u=>u.mw!==+id); db.los.forEach(l=>{if(l.mw===+id) l.mw=0}); }
     db.hand={}; bewaar("Gegevens verwijderd ("+(soort==="c"?"cliënt":"medewerker")+" nr. "+id+")");},
   sleutel:v=>{ui.open[v]=true; logboek("Sleutelinfo bekeken, bezoek "+v); try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}},
@@ -1025,6 +1115,8 @@ document.addEventListener("change",e=>{
   const t=e.target;
   if(t.closest("dialog")) return;
   if(t.id==="kiesdag"&&t.value){ui.dag=t.value; teken();}
+  if(["logwie","logvan","logtot"].includes(t.id)){ui.log[t.id.slice(3)]=t.value; teken();}
+  if(t.id==="loginzage"){ui.log.inzage=t.checked; teken();}
   if(t.id==="kiesmw"){ui.mw=+t.value; ui.open={}; teken();}
   if(t.id==="kiesreg"){db.reg=t.value; bewaar("Registratie: "+(t.value==="int"?"integrale code 1031":"losse codes")); teken();}
   if(t.id==="starttijd"&&t.value){const m=min(t.value), [lo,hi]=ui.dp==="o"?[300,660]:[900,1200];
