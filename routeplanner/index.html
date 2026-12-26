@@ -108,7 +108,7 @@ const CAO={naam:"Cao VVT 2026-2028",van:"2026-09-01",tot:"2028-08-31",maxCao:10,
 function demo(){
   let z=7; const rnd=()=>(z=(z*16807)%2147483647)/2147483647;
   const kies=a=>a[Math.floor(rnd()*a.length)];
-  const mw=(id,naam,uren,dienst,dagen)=>({id,naam,niveau:"VIG",uren,dienst,dagen,in:"2025-01-06",uit:"",ziek:[],
+  const mw=(id,naam,uren,dienst,dagen)=>({id,naam,tel:"06 000001"+String(id).padStart(2,"0"),cp:{naam:"Contact van "+naam,rol:"partner",tel:"06 000002"+String(id).padStart(2,"0")},niveau:"VIG",uren,dienst,dagen,in:"2025-01-06",uit:"",ziek:[],
     thuis:{x:+(0.5+rnd()*9).toFixed(2), y:+(0.5+rnd()*7).toFixed(2)}});
   const alle=[0,1,2,3,4,5,6];
   const staff=[
@@ -127,7 +127,7 @@ function demo(){
       tijd:420+15*Math.floor(rnd()*17), marge:kies([60,75,90]), dagen:rnd()<0.85?alle:[0,2,4]});
     if(rnd()<0.55) mom.push({dp:"a", code:"1000", duur:kies([10,15,20,30]),
       tijd:1020+15*Math.floor(rnd()*17), marge:kies([60,75,90]), dagen:alle});
-    clients.push({id:i+1, cp:{naam:"Contactpersoon "+achter[i%20],rol:["dochter","zoon","partner","buur"][i%4],tel:"06 000000"+String(i+1).padStart(2,"0")}, geb:(1930+i*3%25)+"-"+String(1+i*5%12).padStart(2,"0")+"-"+String(1+i*7%28).padStart(2,"0"), naam:(rnd()<0.5?"Mevr. ":"Dhr. ")+achter[i%20]+(i>=20?" ("+(i+1)+")":""),
+    clients.push({id:i+1, tel:"040 0000"+String(i+1).padStart(2,"0"), cp:{naam:"Contactpersoon "+achter[i%20],rol:["dochter","zoon","partner","buur"][i%4],tel:"06 000000"+String(i+1).padStart(2,"0")}, geb:(1930+i*3%25)+"-"+String(1+i*5%12).padStart(2,"0")+"-"+String(1+i*7%28).padStart(2,"0"), naam:(rnd()<0.5?"Mevr. ":"Dhr. ")+achter[i%20]+(i>=20?" ("+(i+1)+")":""),
       adres:kies(straat)+" "+(1+Math.floor(rnd()*90)) , x:+(0.5+rnd()*9).toFixed(2), y:+(0.5+rnd()*7).toFixed(2),
       sleutel:rnd()<0.3?"Sleutelkluis naast voordeur, code "+(1000+Math.floor(rnd()*9000)):"",
       bijz:rnd()<0.2?kies(["Achterom lopen","Hond in huis","Slechthorend: hard bellen","Allergie voor latex"]):"",
@@ -137,7 +137,7 @@ function demo(){
 }
 
 /* ---------- opslag ---------- */
-const KEY="routeplanner-demo-v7";
+const KEY="routeplanner-demo-v8";
 let db;
 try{ db=JSON.parse(localStorage.getItem(KEY)); }catch(e){}
 if(!db || !db.staff) db=demo();
@@ -459,7 +459,10 @@ function beheerSignalen(dag){
     +(geel.length?`<div class="letop"><b>Let op (${geel.length}):</b>${geel.map(t=>`<div>${esc(t)}</div>`).join("")}</div>`:"");
 }
 const telLink=(tel,tekst)=>`<a href="tel:${esc(String(tel).replace(/[^\d+]/g,""))}">${tekst}</a>`;
-const cpRegel=cid=>{ const c=clById(cid)?.cp; return c&&c.tel?`<div>📞 ${telLink(c.tel,"Bel "+esc(c.naam||"contactpersoon")+(c.rol?" ("+esc(c.rol)+")":"")+": "+esc(c.tel))}</div>`:'<div class="klein">Geen contactpersoon bekend</div>'; };
+const telFout=t=>t&&!/^\+?[\d\s-]{8,}$/.test(t);
+const eigenTel=c=>c?.tel?`<div>📞 ${telLink(c.tel,"Bel cliënt: "+esc(c.tel))}</div>`:'<div class="klein">Geen nummer van de cliënt bekend</div>';
+const cpVan=c=>c&&c.tel?`<div>📞 ${telLink(c.tel,"Bel "+esc(c.naam||"contactpersoon")+(c.rol?" ("+esc(c.rol)+")":"")+": "+esc(c.tel))}</div>`:'<div class="klein">Geen contactpersoon bekend</div>';
+const cpRegel=cid=>eigenTel(clById(cid))+cpVan(clById(cid)?.cp);
 const meldingen=(dag,mw)=>(signalen(dag)[mw]?.meld||[]).filter(m=>m.d===dagNr(dag)||m.d===7);
 const meldHtml=l=>l.map(m=>`<div class="${m.soort==="Let op"?"letop":"waarsch"}"><b>${m.soort}:</b> ${esc(m.tekst)}</div>`).join("");
 
@@ -540,7 +543,7 @@ function schermCl(){
   return `<div class="balk"><button class="p" data-a="clform" data-v="0">+ Intake nieuwe cliënt</button></div>
   ${controleBlok()}
   <div class="tabel"><table><tr><th>Cliënt</th><th>Zorgmomenten</th><th>Toegang / bijzonderheden</th><th></th></tr>
-  ${db.clients.map(c=>`<tr><td><b>${esc(c.naam)}</b>${controleTag(c.id)}<br><span class="klein">${c.geb?"geb. "+nl(c.geb)+"<br>":""}${c.cp?.tel?cpRegel(c.id):""}${esc(c.adres)}${c.einde?"<br><span class='laat'>Einde zorg "+nl(c.einde)+"</span>":""}</span></td>
+  ${db.clients.map(c=>`<tr><td><b>${esc(c.naam)}</b>${controleTag(c.id)}<br><span class="klein">${c.geb?"geb. "+nl(c.geb)+"<br>":""}${c.tel||c.cp?.tel?cpRegel(c.id):""}${esc(c.adres)}${c.einde?"<br><span class='laat'>Einde zorg "+nl(c.einde)+"</span>":""}</span></td>
    <td>${c.momenten.map(m=>`<span class="tag">${NAAM[m.dp]} ${hm(m.tijd)} · ${regCode(m.code)} · ${m.duur} min · ${m.dagen.length===7?"dagelijks":m.dagen.map(d=>DAGEN[d]).join(" ")}</span>`).join(" ")}</td>
    <td class="klein">${c.sleutel?"🔑 sleutelinfo aanwezig<br>":""}${esc(c.bijz)}</td>
    <td><button data-a="clform" data-v="${c.id}">Wijzig</button> ${c.einde?"":`<button class="r" data-a="cleinde" data-v="${c.id}">Einde zorg</button>`}</td></tr>`).join("")}</table></div>`;
@@ -550,7 +553,7 @@ function schermMw(){
   return `<div class="balk"><button class="p" data-a="mwform" data-v="0">+ In dienst</button><span class="klein">${actief} van maximaal 20 medewerkers</span></div>
   <div class="kaart"><h3>Telefoon leiding (voor spoed)</h3><div class="rij">${LEIDING.map(([k,n])=>`<label class="veld">${n}<input type="tel" data-tel="${k}" value="${esc(db.tel[k])}" maxlength="20"></label>`).join("")}</div></div>
   <div class="tabel"><table><tr><th>Naam</th><th>Niveau</th><th>Uren/week</th><th>Werkdagen</th><th>Dienst</th><th></th></tr>
-  ${db.staff.map(s=>`<tr><td><b>${esc(s.naam)}</b>${s.tel?"<br>"+telLink(s.tel,esc(s.tel)):""}${s.achtervang?' <span class="tag">achtervang</span>':""}${s.uit?`<br><span class="laat">uit dienst ${nl(s.uit)}</span>`:""}</td><td>${s.niveau}</td><td>${s.uren}</td><td>${s.dagen.map(d=>DAGEN[d]).join(" ")}</td><td>${s.dienst}</td>
+  ${db.staff.map(s=>`<tr><td><b>${esc(s.naam)}</b>${s.tel?"<br>📞 "+telLink(s.tel,esc(s.tel)):""}${s.cp?.tel?`<br><span class="klein">Bij nood: ${esc(s.cp.naam)}${s.cp.rol?" ("+esc(s.cp.rol)+")":""} ${telLink(s.cp.tel,esc(s.cp.tel))}</span>`:""}${s.achtervang?' <span class="tag">achtervang</span>':""}${s.uit?`<br><span class="laat">uit dienst ${nl(s.uit)}</span>`:""}</td><td>${s.niveau}</td><td>${s.uren}</td><td>${s.dagen.map(d=>DAGEN[d]).join(" ")}</td><td>${s.dienst}</td>
    <td><button data-a="mwform" data-v="${s.id}">Wijzig</button> <button data-a="verlof" data-v="${s.id}">Verlof</button> <button data-a="ziek" data-v="${s.id}">${s.ziek.includes(ui.dag)?"Beter":"Ziek"} ${nl(ui.dag)}</button> ${s.uit?"":`<button class="r" data-a="uit" data-v="${s.id}">Uit dienst</button>`}</td></tr>`).join("")}</table></div>`;
 }
 function verlofForm(id){
@@ -853,7 +856,7 @@ function schermAvg(){
   <label class="veld">Medewerker: maanden na uit dienst<input type="number" min="0" id="bm" value="${db.bewaar.mw}"></label>
   <label class="veld">Kilometerregistratie: jaren<input type="number" min="1" id="br" value="${db.bewaar.rit}"></label></div>
   <p class="klein">Kilometerregels (datum, naam, tijden, km; geen cliëntnamen) blijven ook na uit dienst bewaard, omdat ze bij de financiële administratie kunnen horen.</p>
-  <p class="klein">Sleutelinfo en contactpersoon worden direct gewist zodra "Einde zorg" wordt vastgelegd.</p></div>
+  <p class="klein">Sleutelinfo, telefoonnummer en contactpersoon worden direct gewist zodra "Einde zorg" wordt vastgelegd.</p></div>
   <div class="kaart"><h3>Overzicht bewaartermijnen</h3><div class="tabel"><table><tr><th>Gegevens</th><th>Termijn</th><th>Grondslag</th><th>In deze demo</th></tr>
   <tr><td>Kilometers en gewerkte tijden</td><td>7 jaar (na het kalenderjaar)</td><td>Fiscale bewaarplicht</td><td>automatisch</td></tr>
   <tr><td>Logboek</td><td>minimaal 5 jaar</td><td>NEN 7513, wettelijk vastgesteld</td><td>alleen wijzigingen; een werkversie moet ook vastleggen wie gegevens bekijkt</td></tr>
@@ -922,6 +925,7 @@ function mwForm(id){
   const s=mwById(id)||{naam:"",niveau:"VIG",uren:24,dienst:"beide",dagen:[0,1,2,3,4],in:vandaag,thuis:{x:5,y:4}};
   form(id?"Medewerker wijzigen":"Nieuwe medewerker (in dienst)",
     `<div class="rij">${veld("Naam","naam",s.naam,"text","required")}${veld("Telefoon (alleen voor beheer)","tel",s.tel||"","tel",'maxlength="20"')}${keuze("Niveau","niveau",[["VIG","Verzorgende IG"],["VPK","Verpleegkundige (optie voor later)"]],s.niveau)}</div>
+     <div class="rij">${veld("Contactpersoon bij nood: naam","cpnaam",s.cp?.naam||"","text",'maxlength="60"')}${veld("Relatie","cprol",s.cp?.rol||"","text",'maxlength="30"')}${veld("Telefoon contactpersoon","cptel",s.cp?.tel||"","tel",'maxlength="20"')}</div>
      <div class="rij">${veld("Uren per week","uren",s.uren,"number","min=1 max=40 required")}${keuze("Dienst","dienst",[["beide","ochtend en avond"],["ochtend","alleen ochtend"],["avond","alleen avond"]],s.dienst)}${veld("In dienst","in",s.in,"date","required")}</div>
      <div class="rij">${veld("Woonlocatie oost (0–10 km)","tx",s.thuis?.x??5,"number","min=0 max=10 step=0.01")}${veld("Woonlocatie noord (0–8 km)","ty",s.thuis?.y??4,"number","min=0 max=8 step=0.01")}</div>
      ${veld("Vaste uren buiten de routes per week (overleg, administratie)","overig",s.overig||0,"number","min=0 max=40 step=0.5")}
@@ -931,7 +935,9 @@ function mwForm(id){
      <div class="veld">Werkdagen${dagvak("dagen",s.dagen)}</div>`,
     f=>{
       if(!id && db.staff.filter(x=>!x.uit||x.uit>=vandaag).length>=20) return "Maximum van 20 medewerkers bereikt.";
-      const nw={tel:f.get("tel").trim(),naam:f.get("naam"),niveau:f.get("niveau"),uren:+f.get("uren"),dienst:f.get("dienst"),in:f.get("in"),dagen:f.getAll("dagen").map(Number),thuis:{x:+f.get("tx"),y:+f.get("ty")},achtervang:!!f.get("achtervang"),overig:+f.get("overig"),maxAfw:f.get("maxAfw")===""?undefined:+f.get("maxAfw"),maxWeekend:f.get("maxWeekend")===""?undefined:+f.get("maxWeekend")};
+      const cp={naam:f.get("cpnaam").trim(),rol:f.get("cprol").trim(),tel:f.get("cptel").trim()};
+      if(telFout(f.get("tel").trim())||telFout(cp.tel)) return "Controleer het telefoonnummer.";
+      const nw={cp,tel:f.get("tel").trim(),naam:f.get("naam"),niveau:f.get("niveau"),uren:+f.get("uren"),dienst:f.get("dienst"),in:f.get("in"),dagen:f.getAll("dagen").map(Number),thuis:{x:+f.get("tx"),y:+f.get("ty")},achtervang:!!f.get("achtervang"),overig:+f.get("overig"),maxAfw:f.get("maxAfw")===""?undefined:+f.get("maxAfw"),maxWeekend:f.get("maxWeekend")===""?undefined:+f.get("maxWeekend")};
       if(!nw.dagen.length) return "Kies minstens één werkdag.";
       if(id) Object.assign(s,nw); else db.staff.push({id:db.nid++,uit:"",ziek:[],...nw});
       bewaar((id?"Medewerker gewijzigd: ":"In dienst: ")+nw.naam);
@@ -1204,7 +1210,7 @@ function spoedForm(){
 function spoedBlok(){
   return db.spoed.filter(x=>!x.klaar&&x.tot>=vandaag&&mwById(x.mw)).map(x=>{
     let open=0; for(let d=x.van;d<=x.tot;d=plus(d,1)) for(const dp of ["o","a"]) open+=week(d).dagen[d][dp].rest.length;
-    return `<div class="waarsch"><b>Spoedmelding:</b> ${esc(mwById(x.mw).naam)}, ${nl(x.van)} t/m ${nl(x.tot)}. ${x.namens?"Gemeld door "+esc(x.namens)+". ":""}${x.leiding?"Volgens melding gesproken met "+esc(x.leiding)+".":"<b>Nog niemand van de leiding bereikt: bel nu.</b>"} ${open?`<b>${open} bezoeken zonder zorgverlener: regel dit nu.</b>`:"Alle bezoeken zijn verdeeld; bel de collega's die erbij komen."} <button data-a="spoedok" data-v="${x.id}">Ik heb contact gehad</button></div>`; }).join("");
+    return `<div class="waarsch"><b>Spoedmelding:</b> ${esc(mwById(x.mw).naam)}, ${nl(x.van)} t/m ${nl(x.tot)}. ${x.namens?"Gemeld door "+esc(x.namens)+". ":""}${x.leiding?"Volgens melding gesproken met "+esc(x.leiding)+".":"<b>Nog niemand van de leiding bereikt: bel nu.</b>"} ${open?`<b>${open} bezoeken zonder zorgverlener: regel dit nu.</b>`:"Alle bezoeken zijn verdeeld; bel de collega's die erbij komen."} ${[mwById(x.mw)].map(m=>(m.tel?telLink(m.tel,"Bel "+esc(m.naam))+" · ":"")+(m.cp?.tel?telLink(m.cp.tel,"Bel contactpersoon")+" ":"")).join("")}<button data-a="spoedok" data-v="${x.id}">Ik heb contact gehad</button></div>`; }).join("");
 }
 /* wat de medewerker ziet: ook roosters van collega's, zonder reden van afwezigheid */
 function appRooster(){
@@ -1256,7 +1262,7 @@ function clForm(id){
      <div class="rij">${veld("Postcode","pc")}${veld("Huisnummer","hnr")}${veld("Toevoeging","htv")}<button type="button" data-zoek>Zoek adres</button></div>
      <p class="klein" id="adresuit">Zoeken vult adres en ligging automatisch in.</p>
      <div class="rij">${veld("Ligging oost, km","x",c.x,"number","step=0.01")}${veld("Ligging noord, km","y",c.y,"number","step=0.01")}</div>
-     <div class="rij">${veld("Geboortedatum","geb",c.geb||"","date",`required max="${vandaag}"`)}${keuze("Vaste medewerker","vast",[[0,"geen voorkeur"],...db.staff.filter(s=>!s.uit).map(s=>[s.id,s.naam])],c.vast)}</div>
+     <div class="rij">${veld("Geboortedatum","geb",c.geb||"","date",`required max="${vandaag}"`)}${veld("Telefoon cliënt","tel",c.tel||"","tel",'maxlength="20"')}${keuze("Vaste medewerker","vast",[[0,"geen voorkeur"],...db.staff.filter(s=>!s.uit).map(s=>[s.id,s.naam])],c.vast)}</div>
      <div class="rij">${veld("Contactpersoon: naam","cpnaam",c.cp?.naam||"","text",'maxlength="60"')}${veld("Relatie (dochter, buur…)","cprol",c.cp?.rol||"","text",'maxlength="30"')}${veld("Telefoon contactpersoon","cptel",c.cp?.tel||"","tel",'maxlength="20"')}</div>
      <p class="klein">Vraag de cliënt of dit mag en of de contactpersoon het weet.</p>
      ${veld("Sleutel / toegang (alleen wat nodig is)","sleutel",c.sleutel)}${veld("Bijzonderheden voor de route","bijz",c.bijz)}
@@ -1272,8 +1278,9 @@ function clForm(id){
       }
       if(!mom.length) return "Leg minstens één zorgmoment vast.";
       const cp={naam:f.get("cpnaam").trim(),rol:f.get("cprol").trim(),tel:f.get("cptel").trim()};
-      if(cp.tel&&!/^\+?[\d\s-]{8,}$/.test(cp.tel)) return "Controleer het telefoonnummer.";
-      const nw={cp,geb:f.get("geb"),naam:f.get("naam"),adres:f.get("adres"),x:+f.get("x"),y:+f.get("y"),vast:+f.get("vast"),sleutel:f.get("sleutel"),bijz:f.get("bijz"),momenten:mom};
+      const tel=f.get("tel").trim();
+      if(telFout(tel)||telFout(cp.tel)) return "Controleer het telefoonnummer.";
+      const nw={tel,cp,geb:f.get("geb"),naam:f.get("naam"),adres:f.get("adres"),x:+f.get("x"),y:+f.get("y"),vast:+f.get("vast"),sleutel:f.get("sleutel"),bijz:f.get("bijz"),momenten:mom};
       const voor=id?zorgTekst(c):null, anders=!id||voor.join("|")!==zorgTekst(nw).join("|");
       if(anders) nw.controle={door:beheerder(),d:vandaag,oud:id&&c.controle?c.controle.oud:voor};
       if(id){ Object.assign(c,nw); db.hand={}; } else db.clients.push({id:db.nid++,einde:"",...nw});
@@ -1349,7 +1356,7 @@ const ACT={
   tijdklaar:v=>{const t=db.tijdsig.find(t=>t.id===+v); if(!t) return; t.klaar=beheerder()+" "+vandaag; bewaar("Signaal zorgtijd afgehandeld: "+t.naam);},
   mwform:v=>mwForm(+v),
   cleinde:v=>{const c=clById(+v); form("Einde zorg: "+esc(c.naam), veld("Laatste zorgdag","d",vandaag,"date","required"),
-    f=>{c.einde=f.get("d"); c.sleutel=""; delete c.cp; db.toegang=db.toegang.filter(t=>t.cid!==c.id); db.hand={}; bewaar("Einde zorg: "+c.naam+" (sleutelinfo gewist)");});},
+    f=>{c.einde=f.get("d"); c.sleutel=""; delete c.cp; delete c.tel; db.toegang=db.toegang.filter(t=>t.cid!==c.id); db.hand={}; bewaar("Einde zorg: "+c.naam+" (sleutelinfo gewist)");});},
   uit:v=>{const s=mwById(+v); form("Uit dienst: "+esc(s.naam), veld("Laatste werkdag","d",vandaag,"date","required"),
     f=>{s.uit=f.get("d"); db.clients.forEach(c=>{if(c.vast===s.id)c.vast=0}); db.hand={}; bewaar("Uit dienst: "+s.naam);});},
   ziek:v=>{const s=mwById(+v), i=s.ziek.indexOf(ui.dag); if(i<0) s.ziek.push(ui.dag); else s.ziek.splice(i,1); delete db.hand[ui.dag+"o"]; delete db.hand[ui.dag+"a"]; bewaar((i<0?"Ziek: ":"Beter: ")+s.naam+" "+nl(ui.dag));},
