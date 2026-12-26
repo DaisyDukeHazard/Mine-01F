@@ -29,8 +29,9 @@ h2{font-size:17px;margin:4px 0 10px}h3{font-size:15px;margin:0 0 6px}
 .stop{border-top:1px solid var(--lijn);padding:7px 0;display:flex;gap:8px}
 .tijd{font-weight:700;min-width:46px;font-variant-numeric:tabular-nums}
 .laat{color:var(--rood);font-weight:600}
+.geel{background:#fff3a8;color:#4a3800;font-weight:600}.rood{background:#fdecea;color:var(--rood);font-weight:700}
 .waarsch{border-left:4px solid var(--rood);background:#fdecea;padding:8px 10px;margin-bottom:10px;border-radius:6px}
-.letop{border-left:4px solid var(--oranje);background:#fff6e0;padding:6px 10px;margin-bottom:8px;border-radius:6px;font-size:13px}
+.letop{border-left:4px solid #e0a800;background:#fff3a8;padding:6px 10px;margin-bottom:8px;border-radius:6px;font-size:13px}
 .waarsch{font-size:13px}
 .tag{display:inline-block;font-size:12px;border-radius:20px;padding:0 8px;background:#e6eef3;margin-right:4px}
 .stip{display:inline-block;width:11px;height:11px;border-radius:50%;margin-right:6px}
@@ -102,7 +103,7 @@ const vandaag = iso(new Date());
 const volgendeMaandag = plus(vandaag, (7-dagNr(vandaag))%7 || 7);
 
 /* Regels uit cao en wet. Bij een nieuwe cao alleen dit aanpassen (kan ook in het scherm "Cao-regels"). */
-const CAO={naam:"Cao VVT 2026-2028",van:"2026-09-01",tot:"2028-08-31",maxCao:10,maxWet:12,maxWeek:60,rust:11,rustKort:8,weekrust:36,pauzeNa:5.5,dg1:3,dg2:4,dg3:5,km1:0.25,km2:0.32,kmGrens:10,marge:10,margeMax:20};
+const CAO={naam:"Cao VVT 2026-2028",van:"2026-09-01",tot:"2028-08-31",maxCao:10,maxWet:12,maxWeek:60,rust:11,rustKort:8,weekrust:36,pauzeNa:5.5,dg1:3,dg2:4,dg3:5,km1:0.25,km2:0.32,kmGrens:10,marge:10,margeMax:20,weVrij:22,weVrijMin:17};
 /* ---------- demogegevens ---------- */
 function demo(){
   let z=7; const rnd=()=>(z=(z*16807)%2147483647)/2147483647;
@@ -126,7 +127,7 @@ function demo(){
       tijd:420+15*Math.floor(rnd()*17), marge:kies([60,75,90]), dagen:rnd()<0.85?alle:[0,2,4]});
     if(rnd()<0.55) mom.push({dp:"a", code:"1000", duur:kies([10,15,20,30]),
       tijd:1020+15*Math.floor(rnd()*17), marge:kies([60,75,90]), dagen:alle});
-    clients.push({id:i+1, naam:(rnd()<0.5?"Mevr. ":"Dhr. ")+achter[i%20]+(i>=20?" ("+(i+1)+")":""),
+    clients.push({id:i+1, geb:(1930+i*3%25)+"-"+String(1+i*5%12).padStart(2,"0")+"-"+String(1+i*7%28).padStart(2,"0"), naam:(rnd()<0.5?"Mevr. ":"Dhr. ")+achter[i%20]+(i>=20?" ("+(i+1)+")":""),
       adres:kies(straat)+" "+(1+Math.floor(rnd()*90)) , x:+(0.5+rnd()*9).toFixed(2), y:+(0.5+rnd()*7).toFixed(2),
       sleutel:rnd()<0.3?"Sleutelkluis naast voordeur, code "+(1000+Math.floor(rnd()*9000)):"",
       bijz:rnd()<0.2?kies(["Achterom lopen","Hond in huis","Slechthorend: hard bellen","Allergie voor latex"]):"",
@@ -136,7 +137,7 @@ function demo(){
 }
 
 /* ---------- opslag ---------- */
-const KEY="routeplanner-demo-v5";
+const KEY="routeplanner-demo-v6";
 let db;
 try{ db=JSON.parse(localStorage.getItem(KEY)); }catch(e){}
 if(!db || !db.staff) db=demo();
@@ -185,7 +186,7 @@ function taken(dag,dp){
     if(c.einde && dag>c.einde) continue;
     c.momenten.forEach((m,i)=>{
       if(m.dp===dp && m.dagen.includes(d))
-        uit.push({id:c.id+"-"+i, naam:c.naam, adres:c.adres, x:c.x, y:c.y, sleutel:c.sleutel, bijz:c.bijz, cid:c.id,
+        uit.push({id:c.id+"-"+i, geb:c.geb, naam:c.naam, adres:c.adres, x:c.x, y:c.y, sleutel:c.sleutel, bijz:c.bijz, cid:c.id,
           code:m.code, duur:m.duur, tijd:m.tijd, marge:m.marge, vast:c.vast});
     });
   }
@@ -264,12 +265,13 @@ const contract=(s,ma)=>s.in>plus(ma,6)||(s.uit&&s.uit<ma)?0:s.uren;
 /* uren die meetellen zonder route: vaste overige uren en ziekte */
 const verlofUren=(s,ma)=>[0,1,2,3,4,5,6].map(i=>plus(ma,i)).filter(d=>opVerlof(s,d)&&s.dagen.includes(dagNr(d))&&!s.ziek.includes(d)).length*s.uren/s.dagen.length;
 const vasteUren=(s,ma)=>contract(s,ma)?verlofUren(s,ma)+(s.overig||0)+db.uitval.filter(u=>u.mw===s.id&&u.dag>=ma&&u.dag<=plus(ma,6)).reduce((n,u)=>n+u.gemist/60,0)+s.ziek.filter(d=>d>=ma&&d<=plus(ma,6)&&s.dagen.includes(dagNr(d))).length*s.uren/s.dagen.length:0;
+const maxAfw=s=>s.maxAfw??db.cao.margeMax;
 function klasse(s,u){                       // 0 binnen marge, 1 tot nood-marge, 2 achtervang, 3 daarboven
   if(s.achtervang) return 2;
   const straks=u+4.5;
-  return straks<=s.uren*(1+db.cao.marge/100)?0:straks<=s.uren*(1+db.cao.margeMax/100)?1:3;
+  return straks<=s.uren*(1+Math.min(db.cao.marge,maxAfw(s))/100)?0:straks<=s.uren*(1+maxAfw(s)/100)?1:3;
 }
-function bouw(dag,dp,uren,bezet,saldo){
+function bouw(dag,dp,uren,bezet,saldo,we={}){
   const alles=taken(dag,dp), uit=db.uitval.filter(u=>u.dag===dag&&u.dp===dp);
   const gedaan=new Set(uit.flatMap(u=>u.ids));
   const vastRoutes=uit.map(u=>({mw:mwById(u.mw), seq:u.ids.map(i=>alles.find(k=>k.id===i)).filter(Boolean), dicht:true})).filter(r=>r.mw&&r.seq.length);
@@ -277,7 +279,7 @@ function bouw(dag,dp,uren,bezet,saldo){
   if(!lijst.length) return {routes:vastRoutes,rest:[]};
   const pool=beschikbaar(dag,dp)
     .sort((a,b)=>klasse(a,uren[a.id]||0)-klasse(b,uren[b.id]||0) || bezet.has(a.id)-bezet.has(b.id)
-      || ((saldo[a.id]||0)+(uren[a.id]||0))/a.uren-((saldo[b.id]||0)+(uren[b.id]||0))/b.uren || a.id-b.id);
+      || (we[a.id]||0)-(we[b.id]||0) || ((saldo[a.id]||0)+(uren[a.id]||0))/a.uren-((saldo[b.id]||0)+(uren[b.id]||0))/b.uren || a.id-b.id);
   const werk=lijst.reduce((n,k)=>n+k.duur+8,0);
   const hand=db.hand[dag+dp];
   const maak=n=>{
@@ -318,20 +320,22 @@ function bouw(dag,dp,uren,bezet,saldo){
 function week(dag){
   const ma=plus(dag,-dagNr(dag));
   if(cache[ma]) return cache[ma];
-  const uren={}, dagen={}, saldo={};
+  const uren={}, dagen={}, saldo={}, eerderWe={}, za={};
   const nr=Math.round((datum(ma)-datum("2026-01-05"))/6048e5);
   for(let k=((nr%4)+4)%4;k>0;k--){           // eerdere weken in dit blok van 4 weken
     const eerder=plus(ma,-7*k), w=week(eerder);
-    for(const s of db.staff) saldo[s.id]=(saldo[s.id]||0)+(w.uren[s.id]||0)-contract(s,eerder);
+    for(const s of db.staff){ saldo[s.id]=(saldo[s.id]||0)+(w.uren[s.id]||0)-contract(s,eerder); if(w.we[s.id]) eerderWe[s.id]=(eerderWe[s.id]||0)+1; }
   }
   for(const s of db.staff) uren[s.id]=vasteUren(s,ma);
   for(let i=0;i<7;i++){
-    const d=plus(ma,i), o=bouw(d,"o",uren,new Set(),saldo), a=bouw(d,"a",uren,new Set(o.routes.map(r=>r.mw.id)),saldo);
+    const d=plus(ma,i), we=i===5?eerderWe:i===6?Object.fromEntries(db.staff.map(s=>[s.id,za[s.id]?-100:eerderWe[s.id]||0])):{};
+    const o=bouw(d,"o",uren,new Set(),saldo,we), a=bouw(d,"a",uren,new Set(o.routes.map(r=>r.mw.id)),saldo,we);
+    if(i>4) for(const r of [...o.routes,...a.routes]) za[r.mw.id]=true;
     for(const [dp,p] of [["o",o],["a",a]]) for(const r of p.routes) { const x=reken(r.seq,dp,r.mw), af=rit(d,dp,r.mw.id);   // woon-werk telt niet; werkelijke eindtijd gaat voor
       uren[r.mw.id]=(uren[r.mw.id]||0)+((af&&af.eind!=null?af.eind-db.start[dp]:x.duur)-rij(r.mw.thuis||BASIS,r.seq[0]))/60; }
     dagen[d]={o,a};
   }
-  return cache[ma]={dagen,uren,saldo};
+  return cache[ma]={dagen,uren,saldo,we:za};
 }
 
 /* ---------- signalen Arbeidstijdenwet en cao VVT 2026-2028: waarschuwen, nooit blokkeren ---------- */
@@ -395,10 +399,40 @@ function signalen(dag){
     if(aantal && rustblok<c.weekrust*60) zeg(7,"Wet",`geen ${c.weekrust} uur aaneengesloten rust rond deze week`);
     const c0=contract(s,ma), totaal=weekwerk/60+vasteUren(s,ma);
     if(c0&&!s.achtervang){ const pct=Math.round((totaal/c0-1)*100);
-      if(Math.abs(pct)>c.marge) zeg(7,Math.abs(pct)>c.margeMax?"Rooster":"Let op",`${pct>0?"+":""}${pct}% ten opzichte van ${s.uren} contracturen`); }
+      const ern=ernst(pct,s); if(ern) zeg(7,ern==="rood"?"Rooster":"Let op",`${pct>0?"+":""}${pct}% ten opzichte van ${s.uren} contracturen (maximaal afgesproken: ${maxAfw(s)}%)`); }
     per[s.id]={meld,werk:weekwerk,totaal};
   }
   return cache[sleutel]=per;
+}
+const ernst=(pct,s)=>Math.abs(pct)>maxAfw(s)?"rood":Math.abs(pct)>db.cao.marge?"geel":"";
+/* ---------- weekenden per kalenderjaar (cao art. 3.4 lid 4: vakantieweekenden tellen niet als vrij) ---------- */
+function weekenden(jaar){
+  const sleutel="we"+jaar; if(cache[sleutel]) return cache[sleutel];
+  let za=jaar+"-01-01"; while(dagNr(za)!==5) za=plus(za,1);
+  const uit={}; db.staff.forEach(s=>uit[s.id]={gewerkt:0,vakantie:0});
+  let totaal=0;
+  for(;za.startsWith(String(jaar));za=plus(za,7)){
+    totaal++;
+    const dagen=[za,plus(za,1)], w=week(za).dagen;
+    for(const s of db.staff){
+      if(dagen.some(d=>["o","a"].some(dp=>w[d][dp].routes.some(r=>r.mw.id===s.id)))) uit[s.id].gewerkt++;
+      else if(dagen.some(d=>opVerlof(s,d))) uit[s.id].vakantie++;
+    }
+  }
+  for(const s of db.staff){ const x=uit[s.id], pm=s.maxWeekend??(52-db.cao.weVrij);
+    const vrij=pm>52-db.cao.weVrij?db.cao.weVrijMin:db.cao.weVrij;
+    x.max=Math.max(0,Math.min(pm,totaal-x.vakantie-vrij)); }
+  return cache[sleutel]=uit;
+}
+function beheerSignalen(dag){
+  const ma=plus(dag,-dagNr(dag)), sig=signalen(ma), we=weekenden(+dag.slice(0,4)), rood=[], geel=[];
+  for(const s of db.staff){
+    for(const m of sig[s.id]?.meld||[]) if(m.d===7&&m.tekst.includes("contracturen")) (m.soort==="Rooster"?rood:geel).push(s.naam+": "+m.tekst);
+    const x=we[s.id]; if(x.gewerkt>x.max) geel.push(`${s.naam}: ${x.gewerkt} weekenden gepland in ${dag.slice(0,4)}, maximaal ${x.max}`);
+  }
+  const voorrang=rood.length+geel.length?'<p class="klein">Zorgplicht gaat voor: meldingen blokkeren de planning niet. Binnen de wet en de cao kiest beheer de oplossing.</p>':"";
+  return voorrang+(rood.length?`<div class="waarsch"><b>Echt probleem (${rood.length}):</b>${rood.map(t=>`<div>${esc(t)}</div>`).join("")}</div>`:"")
+    +(geel.length?`<div class="letop"><b>Let op (${geel.length}):</b>${geel.map(t=>`<div>${esc(t)}</div>`).join("")}</div>`:"");
 }
 const meldingen=(dag,mw)=>(signalen(dag)[mw]?.meld||[]).filter(m=>m.d===dagNr(dag)||m.d===7);
 const meldHtml=l=>l.map(m=>`<div class="${m.soort==="Let op"?"letop":"waarsch"}"><b>${m.soort}:</b> ${esc(m.tekst)}</div>`).join("");
@@ -442,6 +476,7 @@ function schermPlan(){
   ${p.rest.length?`<div class="waarsch"><b>Nog niet toegewezen (${p.rest.length}):</b> niemand met dit rooster en deze bevoegdheid. Wijs toch iemand toe.
   ${p.rest.map(k=>`<div class="stop"><span style="flex:1">${hm(k.tijd)} ${esc(k.naam)}</span><select data-inzet="${k.id}" aria-label="Toewijzen"><option value="">toewijzen aan…</option>${inzetbaar(ui.dag,ui.dp).filter(q=>mag({mw:q},k)).map(q=>`<option value="${q.id}">${esc(q.naam)}${buitenRooster(q,ui.dag,ui.dp)?" (buiten rooster)":""}</option>`).join("")}</select></div>`).join("")}</div>`:""}
   ${ui.dag<db.cao.van||ui.dag>db.cao.tot?`<div class="letop">${esc(db.cao.naam)} geldt van ${nl(db.cao.van)} tot en met ${nl(db.cao.tot)}. Werk de cao-regels bij.</div>`:""}
+  ${beheerSignalen(ui.dag)}
   ${uitvalBlok()}
   ${controleBlok()}
   ${tijdBlok()}
@@ -477,7 +512,7 @@ function schermCl(){
   return `<div class="balk"><button class="p" data-a="clform" data-v="0">+ Intake nieuwe cliënt</button></div>
   ${controleBlok()}
   <div class="tabel"><table><tr><th>Cliënt</th><th>Zorgmomenten</th><th>Toegang / bijzonderheden</th><th></th></tr>
-  ${db.clients.map(c=>`<tr><td><b>${esc(c.naam)}</b>${controleTag(c.id)}<br><span class="tag">${FIN[c.fin||"gec"]}</span><br><span class="klein">${esc(c.adres)}${c.einde?"<br><span class='laat'>Einde zorg "+nl(c.einde)+"</span>":""}</span></td>
+  ${db.clients.map(c=>`<tr><td><b>${esc(c.naam)}</b>${controleTag(c.id)}<br><span class="klein">${c.geb?"geb. "+nl(c.geb)+"<br>":""}${esc(c.adres)}${c.einde?"<br><span class='laat'>Einde zorg "+nl(c.einde)+"</span>":""}</span></td>
    <td>${c.momenten.map(m=>`<span class="tag">${NAAM[m.dp]} ${hm(m.tijd)} · ${regCode(m.code)} · ${m.duur} min · ${m.dagen.length===7?"dagelijks":m.dagen.map(d=>DAGEN[d]).join(" ")}</span>`).join(" ")}</td>
    <td class="klein">${c.sleutel?"🔑 sleutelinfo aanwezig<br>":""}${esc(c.bijz)}</td>
    <td><button data-a="clform" data-v="${c.id}">Wijzig</button> ${c.einde?"":`<button class="r" data-a="cleinde" data-v="${c.id}">Einde zorg</button>`}</td></tr>`).join("")}</table></div>`;
@@ -522,14 +557,15 @@ function schermWeek(){
   return `<h2>Week van ${nl(ma)}</h2>${gat?`<div class="waarsch">${gat} bezoeken deze week niet ingepland.</div>`:""}
   <div class="tabel"><table><tr><th>Dag</th><th>Ochtendroutes</th><th>Avondroutes</th><th>Niet ingepland</th></tr>${rijen}</table></div>
   ${achtervangBlok(ma)}
+  ${beheerSignalen(ma)}
   <h2>Signalen arbeidstijden</h2>
   ${db.staff.map(s=>{const l=signalen(ma)[s.id]?.meld||[];return l.length?`<div class="kaart"><h3>${esc(s.naam)}</h3>${meldHtml(l.map(m=>({...m,tekst:(m.d<7?DAGEN[m.d]+" "+nl(plus(ma,m.d))+": ":"")+m.tekst})))}</div>`:""}).join("")||"<p class='klein'>Geen signalen deze week.</p>"}
   <p class="klein">Niet gecontroleerd: gemiddelden over 4 en 16 weken, 22 vrije weekenden per jaar, vaste vrije dag, rooster 28 dagen vooraf en uren buiten de routes.</p>
   <h2>Uren ten opzichte van het contract</h2>
-  <div class="tabel"><table><tr><th>Naam</th><th>Contract</th><th>Deze week</th><th>Afwijking</th><th>Saldo in dit blok van 4 weken</th></tr>
+  <div class="tabel"><table><tr><th>Naam</th><th>Contract</th><th>Deze week</th><th>Afwijking</th><th>Saldo in dit blok van 4 weken</th><th>Weekenden ${ma.slice(0,4)} (max.)</th></tr>
   ${db.staff.filter(s=>contract(s,ma)).map(s=>{const t=signalen(ma)[s.id].totaal, pct=Math.round((t/s.uren-1)*100), sal=(w.saldo[s.id]||0)+t-s.uren;
-    const kl=s.achtervang?"":Math.abs(pct)>db.cao.margeMax?"laat":"";
-    return `<tr><td>${esc(s.naam)}${s.achtervang?" (achtervang)":""}</td><td>${s.uren}</td><td>${uur(t*60)}</td><td class="${kl}">${pct>0?"+":""}${pct}%</td><td>${sal>0?"+":""}${uur(sal*60)}</td></tr>`}).join("")}</table></div>
+    const kl=s.achtervang?"":ernst(pct,s), x=weekenden(+ma.slice(0,4))[s.id];
+    return `<tr><td>${esc(s.naam)}${s.achtervang?" (achtervang)":""}</td><td>${s.uren}</td><td>${uur(t*60)}</td><td class="${kl}">${pct>0?"+":""}${pct}%</td><td>${sal>0?"+":""}${uur(sal*60)}</td><td class="${x.gewerkt>x.max?"geel":""}">${x.gewerkt} (${x.max})</td></tr>`}).join("")}</table></div>
   <p class="klein">Geteld: werktijd op de routes, vaste overige uren en ziekte. Wie in het saldo achterloopt, krijgt als eerste weer routes. Vakantie en verlof zitten er nog niet in.</p>`;
 }
 const rit=(dag,dp,mw)=>db.ritten.find(x=>x.dag===dag&&x.dp===dp&&x.mw===mw);
@@ -679,8 +715,7 @@ function ortCsv(){
   download("ort-"+maand+"-"+(bron==="af"?"afgemeld":"planning")+".csv",[["Naam","Datum","Van","Tot","ORT %","Uren"],
     ...ortRegels(maand,bron).map(x=>[x.naam,nl(x.dag),hm(x.van),x.tot===1440?"24:00":hm(x.tot),x.pct,uren2(x.tot-x.van)])]);
 }
-const FIN={gec:"Verzekerd, gecontracteerd",niet:"Verzekerd, niet gecontracteerd",pgb:"Persoonsgebonden budget",part:"Particulier"};
-const CAOVELD=[["maxCao","Max. uren per dag (cao)"],["maxWet","Max. uren per dienst (wet)"],["maxWeek","Max. uren per week (wet)"],["rust","Rust tussen diensten, uren"],["rustKort","Ingekorte rust, uren"],["weekrust","Wekelijkse rust, uren"],["pauzeNa","Pauze nodig na uren"],["dg1","Werkdagen bij t/m 15 uur"],["dg2","Werkdagen bij 16 t/m 24 uur"],["dg3","Werkdagen boven 24 uur"],["km1","Eigen auto: euro per km, eerste deel"],["kmGrens","Eerste deel: tot km per dag"],["km2","Eigen auto: euro per km daarboven"],["marge","Uren: normale marge, %"],["margeMax","Uren: marge bij nood, %"]];
+const CAOVELD=[["maxCao","Max. uren per dag (cao)"],["maxWet","Max. uren per dienst (wet)"],["maxWeek","Max. uren per week (wet)"],["rust","Rust tussen diensten, uren"],["rustKort","Ingekorte rust, uren"],["weekrust","Wekelijkse rust, uren"],["pauzeNa","Pauze nodig na uren"],["dg1","Werkdagen bij t/m 15 uur"],["dg2","Werkdagen bij 16 t/m 24 uur"],["dg3","Werkdagen boven 24 uur"],["km1","Eigen auto: euro per km, eerste deel"],["kmGrens","Eerste deel: tot km per dag"],["km2","Eigen auto: euro per km daarboven"],["marge","Uren: normale marge, %"],["margeMax","Uren: rode melding boven, % (als niets persoonlijks is afgesproken)"],["weVrij","Vrije weekenden per jaar, minimaal"],["weVrijMin","Idem, op eigen verzoek van de medewerker"]];
 function schermCao(){
   const c=db.cao, v=(k,l,t)=>`<label class="veld">${l}<input data-cao="${k}" type="${t}" value="${esc(c[k])}" ${t==="number"?'step="0.01" min="0"':""}></label>`;
   return `<div class="kaart"><h2>Cao-regels</h2><p class="klein">Verschijnt er een nieuwe cao, pas dan hier de waarden aan. De signalen en kilometervergoeding rekenen direct mee. Bron nu: cao VVT 2026-2028 (versie november 2026) en de Arbeidstijdenwet.</p>
@@ -700,8 +735,8 @@ function vergoeding(maand){
 }
 
 /* ---------- CSV ---------- */
-const KOL={cl:["Naam","Adres","Kaart oost","Kaart noord","Dagdeel","Zorgcode","Voorkeurstijd","Minuten","Marge","Dagen"],
-  mw:["Naam","Niveau","Uren","Dienst","Werkdagen","Woon oost","Woon noord","Achtervang"]};
+const KOL={cl:["Naam","Geboortedatum","Adres","Kaart oost","Kaart noord","Dagdeel","Zorgcode","Voorkeurstijd","Minuten","Marge","Dagen"],
+  mw:["Naam","Niveau","Uren","Dienst","Werkdagen","Woon oost","Woon noord","Achtervang","Max weekenden","Max afwijking %"]};
 function download(naam,rijen){
   const veilig=v=>'"'+String(v).replace(/^([=+\-@])/,"'$1").replace(/"/g,'""')+'"';
   const a=document.createElement("a");
@@ -710,8 +745,8 @@ function download(naam,rijen){
 }
 function exportCsv(soort){
   const rijen = soort==="cl"
-    ? db.clients.filter(c=>!c.einde).flatMap(c=>c.momenten.map(m=>[c.naam,c.adres,c.x,c.y,NAAM[m.dp],m.code,hm(m.tijd),m.duur,m.marge,m.dagen.map(d=>DAGEN[d]).join(" ")]))
-    : db.staff.filter(s=>!s.uit).map(s=>[s.naam,s.niveau,s.uren,s.dienst,s.dagen.map(d=>DAGEN[d]).join(" "),s.thuis?.x??5,s.thuis?.y??4,s.achtervang?"ja":"nee"]);
+    ? db.clients.filter(c=>!c.einde).flatMap(c=>c.momenten.map(m=>[c.naam,nl(c.geb),c.adres,c.x,c.y,NAAM[m.dp],m.code,hm(m.tijd),m.duur,m.marge,m.dagen.map(d=>DAGEN[d]).join(" ")]))
+    : db.staff.filter(s=>!s.uit).map(s=>[s.naam,s.niveau,s.uren,s.dienst,s.dagen.map(d=>DAGEN[d]).join(" "),s.thuis?.x??5,s.thuis?.y??4,s.achtervang?"ja":"nee",s.maxWeekend??"",s.maxAfw??""]);
   download((soort==="cl"?"clienten":"personeel")+".csv",[KOL[soort],...rijen]);
 }
 function leesCsv(t){
@@ -733,21 +768,26 @@ function importCsv(soort,tekst){
   const dagen=v=>[...new Set(String(v).toLowerCase().split(/[\s,]+/).map(d=>DAGEN.indexOf(d)).filter(i=>i>=0))];
   const nieuw=new Map(); let dubbel=0;
   rijen.forEach((v,i)=>{
-    const [naam,b]=[v[0]?.trim(),v[1]?.trim()], nr="Regel "+(i+2)+": ";
+    const naam=v[0]?.trim(), nr="Regel "+(i+2)+": ";
+    let geb="";
+    if(soort==="cl"){ const g=String(v[1]||"").trim().match(/^(\d{1,2})-(\d{1,2})-(\d{4})$/); geb=g?g[3]+"-"+g[2].padStart(2,"0")+"-"+g[1].padStart(2,"0"):""; v.splice(1,1); }
+    const b=v[1]?.trim();
     if(!naam) return fout.push(nr+"naam ontbreekt");
     if(soort==="cl"){
       const dp=(v[4]||"").toLowerCase()==="ochtend"?"o":(v[4]||"").toLowerCase()==="avond"?"a":null;
       const x=getal(v[2],0,10), y=getal(v[3],0,8), code=(v[5]||"").trim(), tm=/^([01]?\d|2[0-3]):[0-5]\d$/.test((v[6]||"").trim())?min(v[6]):null;
       const duur=getal(v[7],5,180), marge=getal(v[8],0,180), d=dagen(v[9]);
-      if(!dp||x===null||y===null||!CODES[code]||tm===null||duur===null||marge===null||!d.length||tm<db.start[dp]||tm>db.start[dp]+300) return fout.push(nr+"ongeldige waarde");
-      if(db.clients.some(c=>c.naam===naam&&c.adres===b)) return dubbel++;
-      const c=nieuw.get(naam+"|"+b)||{naam,adres:b,x,y,sleutel:"",bijz:"",vast:0,einde:"",momenten:[]};
+      if(!geb||geb>vandaag||!dp||x===null||y===null||!CODES[code]||tm===null||duur===null||marge===null||!d.length||tm<db.start[dp]||tm>db.start[dp]+300) return fout.push(nr+"ongeldige waarde");
+      if(db.clients.some(c=>c.naam===naam&&c.adres===b&&c.geb===geb)) return dubbel++;
+      const c=nieuw.get(naam+"|"+b)||{naam,geb,adres:b,x,y,sleutel:"",bijz:"",vast:0,einde:"",momenten:[]};
       c.momenten.push({dp,code,tijd:tm,duur,marge,dagen:d}); nieuw.set(naam+"|"+b,c);
     } else {
       const uren=getal(v[2],1,40), dienst=(v[3]||"").toLowerCase(), d=dagen(v[4]), x=getal(v[5],0,10), y=getal(v[6],0,8);
       if(!["VIG","VPK"].includes(b)||uren===null||!["ochtend","avond","beide"].includes(dienst)||!d.length||x===null||y===null) return fout.push(nr+"ongeldige waarde");
+      const extra=(w,hi)=>String(w??"").trim()===""?undefined:getal(w,0,hi), mwe=extra(v[8],35), maf=extra(v[9],100);
+      if(mwe===null||maf===null) return fout.push(nr+"ongeldige waarde");
       if(db.staff.some(s=>s.naam===naam)||nieuw.has(naam)) return dubbel++;
-      nieuw.set(naam,{naam,niveau:b,uren,dienst,dagen:d,thuis:{x,y},achtervang:(v[7]||"").toLowerCase()==="ja",in:vandaag,uit:"",ziek:[]});
+      nieuw.set(naam,{naam,niveau:b,uren,dienst,dagen:d,thuis:{x,y},achtervang:(v[7]||"").toLowerCase()==="ja",maxWeekend:mwe,maxAfw:maf,in:vandaag,uit:"",ziek:[]});
     }
   });
   if(soort==="mw" && db.staff.filter(s=>!s.uit||s.uit>=vandaag).length+nieuw.size>20) fout.push("Meer dan 20 medewerkers");
@@ -766,7 +806,7 @@ function schermHelp(){
   return `<h2>Handleiding</h2>`+
   blok("Nieuwe cliënt",["Ga naar Cliënten en kies Intake.","Vul per zorgmoment dagdeel, zorgcode, voorkeurstijd, marge, zorgtijd en dagen in.","Noteer alleen de toegangsinformatie die nodig is.","Stopt de zorg, kies dan Einde zorg."])+
   blok("Personeel",["Ga naar Personeel en kies In dienst, Wijzig of Uit dienst.","Zet Achtervang aan voor wie alleen gaten vult.","Meld ziekte bij de gekozen datum: de routes worden opnieuw berekend."])+
-  blok("Planning",["Kies datum en ochtend of avond.","Controleer rode meldingen en 'Niet ingepland'.","Verschuif bezoeken met de pijlen, of kies een andere route of medewerker.","Signalen blokkeren niet. Ze zijn bedoeld om bewust te kiezen."])+
+  blok("Planning",["Kies datum en ochtend of avond.","Controleer rode meldingen en 'Niet ingepland'.","Verschuif bezoeken met de pijlen, of kies een andere route of medewerker.","Zorgplicht gaat voor: een bezoek vervalt nooit door een melding. Geel is let op, rood is een echt probleem dat je oplost of vastlegt. Wettelijke grenzen blijven gelden."])+
   blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers.","Word je ziek onderweg: druk op Ziek melden en bel ook even. Is aanbellen of toegang anders: druk bij de cliënt op Aanbellen / toegang wijzigen.","Storing aan een auto van de zaak: druk op Storing auto melden en kies het kenteken. Onveilig? Bel meteen.","Past de zorgtijd niet: druk bij de cliënt op Zorgtijd past niet. De planning verandert pas als beheer dat doet."])+
   blok("Beheer per maand",["Ga naar Logboek voor een uitdraai van alle aanpassingen per gebruiker.","Ga naar Kilometers, controleer en exporteer.","Loop de verwijderlijst na bij Privacy (AVG).","Controleer of de cao-regels nog geldig zijn."]);
 }
@@ -818,7 +858,7 @@ function schermApp(){
   <div class="telefoon"><div class="kop"><b>Mijn route</b><br>${DAGEN[dagNr(ui.dag)]} ${nl(ui.dag)}</div><div class="in">
   <div class="balk"><button data-a="dag" data-v="-1">‹ Vorige</button><button data-a="dag" data-v="1">Volgende ›</button></div>
   ${mijn.length||extra.length?meldHtml(meldingen(ui.dag,ui.mw)):""}
-  ${mijn.map(m=>`<h3>${NAAM[m.dp]} · ${hm(db.start[m.dp])}–${hm(db.start[m.dp]+m.x.duur)} · ${Math.round(m.x.km)} km</h3>`+m.x.stops.map(s=>`<div class="kaart"><div class="tijd">${hm(s.begin)} – ${hm(s.eind)}${overgenomen(ui.dag,s.k.id)?' <span class="tag">overgenomen</span>':""}</div><b>${esc(s.k.naam)}</b><br>${esc(s.k.adres)}<br>
+  ${mijn.map(m=>`<h3>${NAAM[m.dp]} · ${hm(db.start[m.dp])}–${hm(db.start[m.dp]+m.x.duur)} · ${Math.round(m.x.km)} km</h3>`+m.x.stops.map(s=>`<div class="kaart"><div class="tijd">${hm(s.begin)} – ${hm(s.eind)}${overgenomen(ui.dag,s.k.id)?' <span class="tag">overgenomen</span>':""}</div><b>${esc(s.k.naam)}</b>${s.k.geb?' <span class="klein">geb. '+nl(s.k.geb)+"</span>":""}<br>${esc(s.k.adres)}<br>
     <span class="tag">${regCode(s.k.code)}</span>${regNaam(s.k.code)} (${s.k.duur} min)${losTag(s.k)}${nogControle(s.k.cid)&&!s.k.los?`<div class="waarsch">Zorg nog niet gecontroleerd. ${nogControle(s.k.cid).oud?"Eerder: "+esc(nogControle(s.k.cid).oud.join("; ")):"Nieuwe cliënt"}. Twijfel je? Bel eerst.</div>`:""}
     ${s.k.bijz?`<div class="laat">⚠ ${esc(s.k.bijz)}</div>`:""}
     ${s.k.sleutel?(ui.open[s.k.id]?`<div>🔑 ${esc(s.k.sleutel)}</div>`:`<div><button data-a="sleutel" data-v="${s.k.id}">🔑 Toon toegang</button></div>`):""}
@@ -852,11 +892,13 @@ function mwForm(id){
      <div class="rij">${veld("Uren per week","uren",s.uren,"number","min=1 max=40 required")}${keuze("Dienst","dienst",[["beide","ochtend en avond"],["ochtend","alleen ochtend"],["avond","alleen avond"]],s.dienst)}${veld("In dienst","in",s.in,"date","required")}</div>
      <div class="rij">${veld("Woonlocatie oost (0–10 km)","tx",s.thuis?.x??5,"number","min=0 max=10 step=0.01")}${veld("Woonlocatie noord (0–8 km)","ty",s.thuis?.y??4,"number","min=0 max=8 step=0.01")}</div>
      ${veld("Vaste uren buiten de routes per week (overleg, administratie)","overig",s.overig||0,"number","min=0 max=40 step=0.5")}
+     <div class="rij">${veld("Max. afwijking arbeidsduur per week, % (leeg = "+db.cao.margeMax+")","maxAfw",s.maxAfw??"","number","min=0 max=100")}${veld("Max. weekenden werken per jaar (leeg = "+(52-db.cao.weVrij)+")","maxWeekend",s.maxWeekend??"","number",`min=0 max=${52-db.cao.weVrijMin}`)}</div>
+     <p class="klein">Leg alleen vast wat schriftelijk met de medewerker is afgesproken. Meer dan ${52-db.cao.weVrij} weekenden kan volgens de cao alleen op verzoek van de medewerker.</p>
      <p><label><input type="checkbox" name="achtervang" ${s.achtervang?"checked":""}> Achtervang: alleen inzetten om gaten te vullen</label></p>
      <div class="veld">Werkdagen${dagvak("dagen",s.dagen)}</div>`,
     f=>{
       if(!id && db.staff.filter(x=>!x.uit||x.uit>=vandaag).length>=20) return "Maximum van 20 medewerkers bereikt.";
-      const nw={naam:f.get("naam"),niveau:f.get("niveau"),uren:+f.get("uren"),dienst:f.get("dienst"),in:f.get("in"),dagen:f.getAll("dagen").map(Number),thuis:{x:+f.get("tx"),y:+f.get("ty")},achtervang:!!f.get("achtervang"),overig:+f.get("overig")};
+      const nw={naam:f.get("naam"),niveau:f.get("niveau"),uren:+f.get("uren"),dienst:f.get("dienst"),in:f.get("in"),dagen:f.getAll("dagen").map(Number),thuis:{x:+f.get("tx"),y:+f.get("ty")},achtervang:!!f.get("achtervang"),overig:+f.get("overig"),maxAfw:f.get("maxAfw")===""?undefined:+f.get("maxAfw"),maxWeekend:f.get("maxWeekend")===""?undefined:+f.get("maxWeekend")};
       if(!nw.dagen.length) return "Kies minstens één werkdag.";
       if(id) Object.assign(s,nw); else db.staff.push({id:db.nid++,uit:"",ziek:[],...nw});
       bewaar((id?"Medewerker gewijzigd: ":"In dienst: ")+nw.naam);
@@ -916,7 +958,8 @@ function tijdBlok(){
   const l=db.tijdsig.filter(t=>!t.klaar);
   if(!l.length) return "";
   const aantal=cid=>l.filter(t=>cid&&t.cid===cid).length;
-  return `<div class="waarsch"><b>Zorgtijd past niet (${l.length})</b>${l.map(t=>`<div>${esc(t.naam)}: gepland ${t.gepland} min, nodig ${t.werkelijk} min. ${esc(t.reden)} (${esc(t.door)}, ${nl(t.dag)})${aantal(t.cid)>=3?' <b>Al 3 keer of vaker: bespreek met de wijkverpleegkundige.</b>':""}
+  const kl=t=>{const p=Math.abs(t.werkelijk/t.gepland-1)*100; return p>db.cao.margeMax?"rood":p>db.cao.marge?"geel":"";};
+  return `<div class="kaart"><b>Zorgtijd past niet (${l.length})</b>${l.map(t=>`<div class="${kl(t)}">${esc(t.naam)}: gepland ${t.gepland} min, nodig ${t.werkelijk} min. ${esc(t.reden)} (${esc(t.door)}, ${nl(t.dag)})${aantal(t.cid)>=3?' <b>Al 3 keer of vaker: bespreek met de wijkverpleegkundige.</b>':""}
     ${t.cid?`<button data-a="clform" data-v="${t.cid}">Pas zorg aan</button>`:""} <button data-a="tijdklaar" data-v="${t.id}">Afgehandeld</button></div>`).join("")}</div>`;
 }
 /* ---------- aanbellen / toegang door medewerker: direct zichtbaar, beheer kijkt na ---------- */
@@ -1016,11 +1059,12 @@ function clForm(id){
   const c=clById(id)||{naam:"",adres:"",x:5,y:4,sleutel:"",bijz:"",vast:0,momenten:[{dp:"o",code:"1000",duur:20,tijd:480,marge:30,dagen:[0,1,2,3,4,5,6]}]};
   const n=Math.max(c.momenten.length+1,3);
   form(id?"Cliënt wijzigen":"Intake nieuwe cliënt",
-    `<div class="rij">${veld("Naam","naam",c.naam,"text","required")}${veld("Adres","adres",c.adres,"text","required")}</div>
+    `<p class="klein">Alleen wat nodig is om de persoon te herkennen en de route te plannen. Geen BSN, diagnose of bekostiging.</p>
+     <div class="rij">${veld("Naam","naam",c.naam,"text","required")}${veld("Adres","adres",c.adres,"text","required")}</div>
      <div class="rij">${veld("Postcode","pc")}${veld("Huisnummer","hnr")}${veld("Toevoeging","htv")}<button type="button" data-zoek>Zoek adres</button></div>
      <p class="klein" id="adresuit">Zoeken vult adres en ligging automatisch in.</p>
      <div class="rij">${veld("Ligging oost, km","x",c.x,"number","step=0.01")}${veld("Ligging noord, km","y",c.y,"number","step=0.01")}</div>
-     <div class="rij">${keuze("Bekostiging","fin",Object.entries(FIN),c.fin||"gec")}${keuze("Vaste medewerker","vast",[[0,"geen voorkeur"],...db.staff.filter(s=>!s.uit).map(s=>[s.id,s.naam])],c.vast)}</div>
+     <div class="rij">${veld("Geboortedatum","geb",c.geb||"","date",`required max="${vandaag}"`)}${keuze("Vaste medewerker","vast",[[0,"geen voorkeur"],...db.staff.filter(s=>!s.uit).map(s=>[s.id,s.naam])],c.vast)}</div>
      ${veld("Sleutel / toegang (alleen wat nodig is)","sleutel",c.sleutel)}${veld("Bijzonderheden voor de route","bijz",c.bijz)}
      ${Array.from({length:n},(_,i)=>momentVelden(i,c.momenten[i])).join("")}
      <p class="klein">Ingevoerd door ${beheerder()}. Wijzig je de zorg, dan controleert de andere beheerder.</p>`,
@@ -1033,7 +1077,7 @@ function clForm(id){
         mom.push(m);
       }
       if(!mom.length) return "Leg minstens één zorgmoment vast.";
-      const nw={fin:f.get("fin"),naam:f.get("naam"),adres:f.get("adres"),x:+f.get("x"),y:+f.get("y"),vast:+f.get("vast"),sleutel:f.get("sleutel"),bijz:f.get("bijz"),momenten:mom};
+      const nw={geb:f.get("geb"),naam:f.get("naam"),adres:f.get("adres"),x:+f.get("x"),y:+f.get("y"),vast:+f.get("vast"),sleutel:f.get("sleutel"),bijz:f.get("bijz"),momenten:mom};
       const voor=id?zorgTekst(c):null, anders=!id||voor.join("|")!==zorgTekst(nw).join("|");
       if(anders) nw.controle={door:beheerder(),d:vandaag,oud:id&&c.controle?c.controle.oud:voor};
       if(id){ Object.assign(c,nw); db.hand={}; } else db.clients.push({id:db.nid++,einde:"",...nw});
