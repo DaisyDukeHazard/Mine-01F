@@ -466,9 +466,9 @@ const telFout=t=>t&&!/^\+?[\d\s-]{8,}$/.test(t);
 const eigenTel=c=>c?.tel?`<div>📞 ${telLink(c.tel,"Bel cliënt: "+esc(c.tel))}</div>`:'<div class="klein">Geen nummer van de cliënt bekend</div>';
 const cpVan=c=>c&&c.tel?`<div>📞 ${telLink(c.tel,"Bel "+esc(c.naam||"contactpersoon")+(c.rol?" ("+esc(c.rol)+")":"")+": "+esc(c.tel))}</div>`:'<div class="klein">Geen contactpersoon bekend</div>';
 const haVan=h=>h&&h.tel?`<div>🩺 ${telLink(h.tel,"Bel huisarts"+(h.naam?" ("+esc(h.naam)+")":"")+": "+esc(h.tel))}</div>`:'<div class="klein">Geen huisarts bekend</div>';
-const TOEGANG={kluis:"Sleutelkluis of code",houder:"Sleutelhouder in de buurt",zelf:"Alleen de cliënt doet open"};
+const TOEGANG={familie:"Familie (contactpersoon) heeft een sleutel",kluis:"Sleutelkluis of code",houder:"Sleutelhouder in de buurt",zelf:"Alleen de cliënt doet open"};
 const houderVan=h=>h&&h.tel?`<div>🗝 ${telLink(h.tel,"Bel sleutelhouder "+esc(h.naam)+": "+esc(h.tel))}</div>`:"";
-const reserve=c=>(c.toegang==="kluis"&&c.sleutel)||(c.toegang==="houder"&&c.houder?.tel);   // toegang als de cliënt niet opendoet
+const reserve=c=>(c.toegang==="familie"&&c.cp?.tel)||(c.toegang==="kluis"&&c.sleutel)||(c.toegang==="houder"&&c.houder?.tel);   // toegang als de cliënt niet opendoet
 const cpRegel=cid=>{ const c=clById(cid); return eigenTel(c)+cpVan(c?.cp)+houderVan(c?.houder)+haVan(c?.ha); };
 const meldingen=(dag,mw)=>(signalen(dag)[mw]?.meld||[]).filter(m=>m.d===dagNr(dag)||m.d===7);
 const meldHtml=l=>l.map(m=>`<div class="${m.soort==="Let op"?"letop":"waarsch"}"><b>${m.soort}:</b> ${esc(m.tekst)}</div>`).join("");
@@ -694,7 +694,8 @@ function buitenForm(cid){
   logboek("Sleutelinfo bekeken (niet naar binnen): "+c.naam);
   form("Kan niet naar binnen: "+esc(c.naam),
     `<div class="waarsch"><b>Hoor je kermen, roepen of vrees je het ergste? Bel direct 112 en blijf.</b> ${telLink("112","Bel 112")}<br>Praat door de deur of brievenbus om gerust te stellen.</div>
-     ${c.sleutel?`<div>🔑 ${esc(c.sleutel)}</div>`:""}${cpRegel(c.id)}<p>${belKnoppen()}</p>
+     ${c.cp?.tel?`<p><b>Eerst familie / contactpersoon${c.toegang==="familie"?" (heeft een sleutel)":""}:</b></p>${cpVan(c.cp)}`:""}
+     ${c.sleutel?`<div>🔑 ${esc(c.sleutel)}</div>`:""}${eigenTel(c)}${houderVan(c.houder)}${haVan(c.ha)}<p>${belKnoppen()}</p>
      ${keuze("Stand van zaken","stand",["Nog niet binnen","112 gebeld","Binnen gekomen"].map(x=>[x,x]),"Nog niet binnen")}
      <p class="klein">Ga niet weg voordat de leiding of 112 het overneemt.</p>`,
     f=>{
@@ -1302,7 +1303,7 @@ function clForm(id){
      <div class="rij">${veld("Geboortedatum","geb",c.geb||"","date",`required max="${vandaag}"`)}${veld("Telefoon cliënt","tel",c.tel||"","tel",'maxlength="20"')}${keuze("Vaste medewerker","vast",[[0,"geen voorkeur"],...db.staff.filter(s=>!s.uit).map(s=>[s.id,s.naam])],c.vast)}</div>
      <div class="rij">${veld("Contactpersoon: naam","cpnaam",c.cp?.naam||"","text",'maxlength="60"')}${veld("Relatie (dochter, buur…)","cprol",c.cp?.rol||"","text",'maxlength="30"')}${veld("Telefoon contactpersoon","cptel",c.cp?.tel||"","tel",'maxlength="20"')}</div>
      <p><label><input type="checkbox" name="geencp" ${c.geenCp?"checked":""}> Geen contactpersoon (gevraagd: heeft niemand of wil het niet)</label></p>
-     <p class="klein">Vraag altijd door: in nood kan dit van levensbelang zijn. Zorg mag er niet om worden geweigerd.</p>
+     <p class="klein">Vraag bij voorkeur een familielid: die regelt meestal het snelst. In nood kan dit van levensbelang zijn. Zorg mag er niet om worden geweigerd.</p>
      <div class="rij">${veld("Huisarts: praktijk","hanaam",c.ha?.naam||"","text",'maxlength="60"')}${veld("Telefoon huisarts","hatel",c.ha?.tel||"","tel",'maxlength="20"')}</div>
      ${keuze("Hoe komt de zorgverlener binnen als de cliënt niet kan opendoen?","toegang",[["","— kies —"],...Object.entries(TOEGANG)],c.toegang||"")}
      <div class="rij">${veld("Sleutelhouder: naam","shnaam",c.houder?.naam||"","text",'maxlength="60"')}${veld("Telefoon sleutelhouder","shtel",c.houder?.tel||"","tel",'maxlength="20"')}</div>
@@ -1329,6 +1330,7 @@ function clForm(id){
       const toegang=f.get("toegang"), houder={naam:f.get("shnaam").trim(),tel:f.get("shtel").trim()};
       if(!toegang) return "Kies hoe de zorgverlener binnenkomt.";
       if(telFout(houder.tel)) return "Controleer het telefoonnummer.";
+      if(toegang==="familie"&&!cp.tel) return "Vul bij contactpersoon het familielid met telefoonnummer in.";
       if(toegang==="kluis"&&!f.get("sleutel").trim()) return "Vul bij Sleutel / toegang de plek en code in.";
       if(toegang==="houder"&&(!houder.naam||!houder.tel)) return "Vul naam en telefoon van de sleutelhouder in.";
       const nw={tel,cp,ha,geenCp,toegang,houder,geb:f.get("geb"),naam:f.get("naam"),adres:f.get("adres"),x:+f.get("x"),y:+f.get("y"),vast:+f.get("vast"),sleutel:f.get("sleutel"),bijz:f.get("bijz"),momenten:mom};
