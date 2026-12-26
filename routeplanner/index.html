@@ -55,7 +55,8 @@ dialog::backdrop{background:#0006}
 <header>
   <h1 id="titel">Routeplanner wijkverpleging</h1>
   <div>
-    <button id="rolB">Applicatiebeheer</button>
+    <button id="rolB">Applicatiebeheer 1</button>
+    <button id="rolC">Applicatiebeheer 2</button>
     <button id="rolM">Medewerker-app</button>
   </div>
 </header>
@@ -158,8 +159,9 @@ function bewaar(wat){
   try{ localStorage.setItem(KEY, JSON.stringify(db)); }catch(e){}
 }
 function logboek(wat){
-  db.log.unshift({d:iso(new Date()), t:new Date().toLocaleString("nl-NL"), wie:ui.rol==="B"?"beheer":(mwById(ui.mw)?.naam||"medewerker"), wat});
+  db.log.unshift({d:iso(new Date()), t:new Date().toLocaleString("nl-NL"), wie:ui.rol==="M"?(mwById(ui.mw)?.naam||"medewerker"):beheerder(), wat});
 }
+const beheerder=()=>ui.rol==="C"?"Beheer 2":"Beheer 1";
 const mwById=id=>db.staff.find(s=>s.id===id);
 const clById=id=>db.clients.find(c=>c.id===id);
 
@@ -395,7 +397,7 @@ const ui={rol:"B",tab:"plan",dag:volgendeMaandag,dp:"o",mw:1,open:{}};
 const TABS={plan:"Planning",cl:"Cliënten",mw:"Personeel",week:"Weekoverzicht",km:"Kilometers",ort:"ORT-uren",cao:"Cao-regels",io:"Import / export",help:"Handleiding",av:"Privacy (AVG)"};
 function teken(){
   $("#titel").textContent="Routeplanner wijkverpleging"+(ORG?" – "+ORG:"");
-  $("#rolB").className=ui.rol==="B"?"aan":""; $("#rolM").className=ui.rol==="M"?"aan":"";
+  $("#rolB").className=ui.rol==="B"?"aan":""; $("#rolC").className=ui.rol==="C"?"aan":""; $("#rolM").className=ui.rol==="M"?"aan":"";
   $("#nav").hidden=ui.rol==="M";
   $("#nav").innerHTML=Object.entries(TABS).map(([k,v])=>`<button data-a="tab" data-v="${k}" class="${ui.tab===k?"aan":""}">${v}</button>`).join("");
   $("#main").innerHTML= ui.rol==="M"?schermApp():{plan:schermPlan,cl:schermCl,mw:schermMw,week:schermWeek,km:schermKm,ort:schermOrt,cao:schermCao,io:schermIo,help:schermHelp,av:schermAvg}[ui.tab]();
@@ -427,6 +429,7 @@ function schermPlan(){
   ${p.rest.map(k=>`<div class="stop"><span style="flex:1">${hm(k.tijd)} ${esc(k.naam)}</span><select data-inzet="${k.id}" aria-label="Toewijzen"><option value="">toewijzen aan…</option>${inzetbaar(ui.dag,ui.dp).filter(q=>mag({mw:q},k)).map(q=>`<option value="${q.id}">${esc(q.naam)}${buitenRooster(q,ui.dag,ui.dp)?" (buiten rooster)":""}</option>`).join("")}</select></div>`).join("")}</div>`:""}
   ${ui.dag<db.cao.van||ui.dag>db.cao.tot?`<div class="letop">${esc(db.cao.naam)} geldt van ${nl(db.cao.van)} tot en met ${nl(db.cao.tot)}. Werk de cao-regels bij.</div>`:""}
   ${uitvalBlok()}
+  ${controleBlok()}
   ${losBuiten()}
   <div class="kaart">${kaartSvg(p.routes)}</div>
   <div class="raster">${p.routes.map((r,i)=>routeKaart(r,i,res[i],p)).join("")||"<p>Geen bezoeken of geen personeel op deze dag.</p>"}</div>`;
@@ -441,7 +444,7 @@ function routeKaart(r,i,x,p){
   <div class="klein">${hm(db.start[ui.dp])}–${hm(db.start[ui.dp]+x.duur)} · ${(x.duur/60).toFixed(1).replace(".",",")} uur · ${Math.round(x.km)} km met de auto${kort}${ritTekst(ui.dag,ui.dp,r.mw.id)}</div>
   ${meldHtml(meldingen(ui.dag,r.mw.id))}
   ${x.stops.map((s,j)=>`<div class="stop"><span class="tijd">${hm(s.begin)}</span><div style="flex:1">
-    <b>${esc(s.k.naam)}</b>${s.k.los?' <span class="tag">los</span>':""}${overgenomen(ui.dag,s.k.id)&&!r.dicht?' <span class="tag">overgenomen</span>':""}<br>
+    <b>${esc(s.k.naam)}</b>${controleTag(s.k.cid)}${s.k.los?' <span class="tag">los</span>':""}${overgenomen(ui.dag,s.k.id)&&!r.dicht?' <span class="tag">overgenomen</span>':""}<br>
     <span class="klein">${regCode(s.k.code)} ${regNaam(s.k.code)} · ${s.k.duur} min · voorkeur ${hm(s.k.tijd)} ±${s.k.marge}</span>
     ${s.teLaat>0?`<div class="laat">${Math.round(s.teLaat)} min later dan gewenst</div>`:""}
     <div class="mini" ${r.dicht?"hidden":""}><button data-a="schuif" data-v="${i},${j},-1" aria-label="Eerder">↑</button> <button data-a="schuif" data-v="${i},${j},1" aria-label="Later">↓</button>
@@ -455,8 +458,9 @@ function handmatig(actie){
 }
 function schermCl(){
   return `<div class="balk"><button class="p" data-a="clform" data-v="0">+ Intake nieuwe cliënt</button></div>
+  ${controleBlok()}
   <div class="tabel"><table><tr><th>Cliënt</th><th>Zorgmomenten</th><th>Toegang / bijzonderheden</th><th></th></tr>
-  ${db.clients.map(c=>`<tr><td><b>${esc(c.naam)}</b><br><span class="tag">${FIN[c.fin||"gec"]}</span><br><span class="klein">${esc(c.adres)}${c.einde?"<br><span class='laat'>Einde zorg "+nl(c.einde)+"</span>":""}</span></td>
+  ${db.clients.map(c=>`<tr><td><b>${esc(c.naam)}</b>${controleTag(c.id)}<br><span class="tag">${FIN[c.fin||"gec"]}</span><br><span class="klein">${esc(c.adres)}${c.einde?"<br><span class='laat'>Einde zorg "+nl(c.einde)+"</span>":""}</span></td>
    <td>${c.momenten.map(m=>`<span class="tag">${NAAM[m.dp]} ${hm(m.tijd)} · ${regCode(m.code)} · ${m.duur} min · ${m.dagen.length===7?"dagelijks":m.dagen.map(d=>DAGEN[d]).join(" ")}</span>`).join(" ")}</td>
    <td class="klein">${c.sleutel?"🔑 sleutelinfo aanwezig<br>":""}${esc(c.bijz)}</td>
    <td><button data-a="clform" data-v="${c.id}">Wijzig</button> ${c.einde?"":`<button class="r" data-a="cleinde" data-v="${c.id}">Einde zorg</button>`}</td></tr>`).join("")}</table></div>`;
@@ -702,7 +706,7 @@ function importCsv(soort,tekst){
   });
   if(soort==="mw" && db.staff.filter(s=>!s.uit||s.uit>=vandaag).length+nieuw.size>20) fout.push("Meer dan 20 medewerkers");
   if(fout.length) return "Niets ingelezen. "+fout.slice(0,5).join("; ");
-  for(const n of nieuw.values()) (soort==="cl"?db.clients:db.staff).push({id:db.nid++,...n});
+  for(const n of nieuw.values()) (soort==="cl"?db.clients:db.staff).push({id:db.nid++,...n,...(soort==="cl"?{controle:{door:beheerder(),d:vandaag,oud:null}}:{})});
   if(nieuw.size){ db.hand={}; bewaar("CSV ingelezen: "+nieuw.size+(soort==="cl"?" cliënten":" medewerkers")); }
   return nieuw.size+" toegevoegd, "+dubbel+" regels overgeslagen (bestond al).";
 }
@@ -769,7 +773,7 @@ function schermApp(){
   <div class="balk"><button data-a="dag" data-v="-1">‹ Vorige</button><button data-a="dag" data-v="1">Volgende ›</button></div>
   ${mijn.length||extra.length?meldHtml(meldingen(ui.dag,ui.mw)):""}
   ${mijn.map(m=>`<h3>${NAAM[m.dp]} · ${hm(db.start[m.dp])}–${hm(db.start[m.dp]+m.x.duur)} · ${Math.round(m.x.km)} km</h3>`+m.x.stops.map(s=>`<div class="kaart"><div class="tijd">${hm(s.begin)} – ${hm(s.eind)}${overgenomen(ui.dag,s.k.id)?' <span class="tag">overgenomen</span>':""}</div><b>${esc(s.k.naam)}</b><br>${esc(s.k.adres)}<br>
-    <span class="tag">${regCode(s.k.code)}</span>${regNaam(s.k.code)} (${s.k.duur} min)
+    <span class="tag">${regCode(s.k.code)}</span>${regNaam(s.k.code)} (${s.k.duur} min)${nogControle(s.k.cid)&&!s.k.los?`<div class="waarsch">Zorg nog niet gecontroleerd. ${nogControle(s.k.cid).oud?"Eerder: "+esc(nogControle(s.k.cid).oud.join("; ")):"Nieuwe cliënt"}. Twijfel je? Bel eerst.</div>`:""}
     ${s.k.bijz?`<div class="laat">⚠ ${esc(s.k.bijz)}</div>`:""}
     ${s.k.sleutel?(ui.open[s.k.id]?`<div>🔑 ${esc(s.k.sleutel)}</div>`:`<div><button data-a="sleutel" data-v="${s.k.id}">🔑 Toon toegang</button></div>`):""}</div>`).join("")+
     appKnop(m.dp)).join("")}
@@ -814,6 +818,32 @@ function momentVelden(i,m){
   <div class="rij">${keuze("Dagdeel","dp"+i,[["o","Ochtend"],["a","Avond"]],m.dp)}${keuze("Zorgcode","code"+i,codeOpt,m.code)}</div>
   <div class="rij">${veld("Voorkeurstijd","tijd"+i,hm(m.tijd),"time")}${veld("Marge ± min","marge"+i,m.marge,"number","min=0 max=180")}${veld("Zorgtijd min","duur"+i,m.duur,"number","min=5 max=180 step=5")}</div>${dagvak("dagen"+i,m.dagen)}</fieldset>`;
 }
+/* ---------- vier ogen op de zorgomschrijving ----------
+   De zorg wordt meteen gepland (nooit overslaan), maar blijft gemarkeerd tot een tweede persoon tekent. */
+const zorgTekst=c=>[...c.momenten.map(m=>`${NAAM[m.dp]} ${hm(m.tijd)}, ${regCode(m.code)} ${regNaam(m.code)}, ${m.duur} min, ${m.dagen.length===7?"dagelijks":m.dagen.map(d=>DAGEN[d]).join(" ")}`),
+  ...(c.bijz?["Bijzonderheden: "+c.bijz]:[])];
+const nogControle=cid=>clById(cid)?.controle;
+const controleTag=cid=>nogControle(cid)?' <span class="tag laat">zorg nog niet gecontroleerd</span>':"";
+function controleBlok(){
+  const l=db.clients.filter(c=>c.controle);
+  return l.length?`<div class="waarsch"><b>Vier ogen:</b> ${l.length} cliënt(en) met zorg die nog niet door een tweede persoon is gecontroleerd: ${l.map(c=>`${esc(c.naam)} <button data-a="controle" data-v="${c.id}">Controleer</button>`).join(" ")}</div>`:"";
+}
+function controleForm(id){
+  const c=clById(id); if(!c||!c.controle) return;
+  if(c.controle.door===beheerder()) return alert("Dit is door "+beheerder()+" ingevoerd. De andere beheerder moet controleren.");
+  const lijst=t=>"<ul>"+t.map(x=>`<li>${esc(x)}</li>`).join("")+"</ul>";
+  form("Controle zorg: "+esc(c.naam),
+    `<p class="klein">Ingevoerd door ${esc(c.controle.door)} op ${nl(c.controle.d)}.</p>
+     <b>${c.controle.oud?"Eerder goedgekeurd":"Nieuwe cliënt"}</b>${c.controle.oud?lijst(c.controle.oud):""}<b>Nu ingevoerd</b>${lijst(zorgTekst(c))}
+     <p>Controle door: <b>${beheerder()}</b></p>
+     <p><label><input type="checkbox" name="ok" required> Ik heb dit vergeleken met het zorgplan en het klopt</label></p>
+     <p class="klein">Klopt het niet? Annuleer en pas de cliënt aan.</p>`,
+    f=>{
+      if(!f.get("ok")) return "Vink eerst aan dat je hebt vergeleken.";
+      if(c.controle.door===beheerder()) return "De controle moet door de andere beheerder.";
+      delete c.controle; bewaar("Zorg gecontroleerd door "+beheerder()+": "+c.naam);
+    });
+}
 function clForm(id){
   const c=clById(id)||{naam:"",adres:"",x:5,y:4,sleutel:"",bijz:"",vast:0,momenten:[{dp:"o",code:"1000",duur:20,tijd:480,marge:30,dagen:[0,1,2,3,4,5,6]}]};
   const n=Math.max(c.momenten.length+1,3);
@@ -822,7 +852,8 @@ function clForm(id){
      <div class="rij">${veld("Kaartpositie oost (0–10 km)","x",c.x,"number","min=0 max=10 step=0.01")}${veld("Kaartpositie noord (0–8 km)","y",c.y,"number","min=0 max=8 step=0.01")}</div>
      <div class="rij">${keuze("Bekostiging","fin",Object.entries(FIN),c.fin||"gec")}${keuze("Vaste medewerker","vast",[[0,"geen voorkeur"],...db.staff.filter(s=>!s.uit).map(s=>[s.id,s.naam])],c.vast)}</div>
      ${veld("Sleutel / toegang (alleen wat nodig is)","sleutel",c.sleutel)}${veld("Bijzonderheden voor de route","bijz",c.bijz)}
-     ${Array.from({length:n},(_,i)=>momentVelden(i,c.momenten[i])).join("")}`,
+     ${Array.from({length:n},(_,i)=>momentVelden(i,c.momenten[i])).join("")}
+     <p class="klein">Ingevoerd door ${beheerder()}. Wijzig je de zorg, dan controleert de andere beheerder.</p>`,
     f=>{
       const mom=[];
       for(let i=0;i<n;i++) if(f.get("m"+i)){
@@ -833,6 +864,8 @@ function clForm(id){
       }
       if(!mom.length) return "Leg minstens één zorgmoment vast.";
       const nw={fin:f.get("fin"),naam:f.get("naam"),adres:f.get("adres"),x:+f.get("x"),y:+f.get("y"),vast:+f.get("vast"),sleutel:f.get("sleutel"),bijz:f.get("bijz"),momenten:mom};
+      const voor=id?zorgTekst(c):null, anders=!id||voor.join("|")!==zorgTekst(nw).join("|");
+      if(anders) nw.controle={door:beheerder(),d:vandaag,oud:id&&c.controle?c.controle.oud:voor};
       if(id){ Object.assign(c,nw); db.hand={}; } else db.clients.push({id:db.nid++,einde:"",...nw});
       bewaar((id?"Cliënt gewijzigd: ":"Intake: ")+nw.naam);
     });
@@ -874,6 +907,7 @@ const ACT={
   los:losForm,
   losweg:v=>{db.los=db.los.filter(l=>l.id!==+v); bewaar("Losse afspraak verwijderd");},
   clform:v=>clForm(+v),
+  controle:v=>controleForm(+v),
   mwform:v=>mwForm(+v),
   cleinde:v=>{const c=clById(+v); form("Einde zorg: "+esc(c.naam), veld("Laatste zorgdag","d",vandaag,"date","required"),
     f=>{c.einde=f.get("d"); c.sleutel=""; db.hand={}; bewaar("Einde zorg: "+c.naam+" (sleutelinfo gewist)");});},
@@ -888,7 +922,7 @@ const ACT={
   reset:()=>{if(confirm("Alle wijzigingen in de demo wissen?")){db=demo(); bewaar();}}
 };
 document.addEventListener("click",e=>{
-  if(e.target.id==="rolB"||e.target.id==="rolM"){ui.rol=e.target.id.slice(3); ui.open={}; teken(); return;}
+  if(["rolB","rolC","rolM"].includes(e.target.id)){ui.rol=e.target.id.slice(3); ui.open={}; teken(); return;}
   const b=e.target.closest("[data-a]"); if(!b) return;
   ACT[b.dataset.a](b.dataset.v); teken();
 });
