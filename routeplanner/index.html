@@ -132,12 +132,13 @@ function demo(){
       sleutel:rnd()<0.3?"Sleutelkluis naast voordeur, code "+(1000+Math.floor(rnd()*9000)):"",
       bijz:rnd()<0.2?kies(["Achterom lopen","Hond in huis","Slechthorend: hard bellen","Allergie voor latex"]):"",
       vast:0, momenten:mom, einde:""});
+    const c=clients[i]; c.toegang=c.sleutel?"kluis":i%3?"houder":"zelf"; if(c.toegang==="houder") c.houder={naam:"Buur "+achter[(i+5)%20],tel:"06 000003"+String(i+1).padStart(2,"0")};
   }
   return {staff, clients, los:[], hand:{}, log:[], bewaar:{client:3, mw:24, rit:7}, nid:100, start:{o:420, a:1020}, ritten:[], reg:"los"};
 }
 
 /* ---------- opslag ---------- */
-const KEY="routeplanner-demo-v9";
+const KEY="routeplanner-demo-v10";
 let db;
 try{ db=JSON.parse(localStorage.getItem(KEY)); }catch(e){}
 if(!db || !db.staff) db=demo();
@@ -153,6 +154,7 @@ db.vast=db.vast||{};                  // vastgesteld rooster: wie werkt per dag 
 db.ruil=db.ruil||[];                  // ruilverzoeken tussen collega's
 db.aanvraag=db.aanvraag||[];          // verlofaanvragen van medewerkers
 db.besch=db.besch||[];                // doorgegeven beschikbaarheid
+db.buiten=db.buiten||[];              // zorgverlener kan niet naar binnen
 db.spoed=db.spoed||[];                // spoedmeldingen: overlijden, ziekte, calamiteit
 db.tel=db.tel||{B:"",C:""};           // telefoonnummers van de leiding
 db.autos=db.autos||[{id:1,kenteken:"DEMO-01",actief:true},{id:2,kenteken:"DEMO-02",actief:true},{id:3,kenteken:"DEMO-03",actief:true}];
@@ -168,6 +170,7 @@ function opschonen(){
   db.toegang=db.toegang.filter(t=>!t.klaar||t.dag>=grensC);
   db.ruil=db.ruil.filter(t=>t.dag>=grensC);
   db.spoed=db.spoed.filter(t=>t.tot>=grensM);
+  db.buiten=db.buiten.filter(t=>!t.klaar||t.dag>=grensC);
   db.aanvraag=db.aanvraag.filter(t=>t.tot>=grensM);
   db.besch=db.besch.filter(t=>!t.klaar||t.dag>=grensM);
   Object.keys(db.vast).forEach(k=>{ if(k.slice(0,10)<grensM) delete db.vast[k]; });
@@ -463,7 +466,10 @@ const telFout=t=>t&&!/^\+?[\d\s-]{8,}$/.test(t);
 const eigenTel=c=>c?.tel?`<div>📞 ${telLink(c.tel,"Bel cliënt: "+esc(c.tel))}</div>`:'<div class="klein">Geen nummer van de cliënt bekend</div>';
 const cpVan=c=>c&&c.tel?`<div>📞 ${telLink(c.tel,"Bel "+esc(c.naam||"contactpersoon")+(c.rol?" ("+esc(c.rol)+")":"")+": "+esc(c.tel))}</div>`:'<div class="klein">Geen contactpersoon bekend</div>';
 const haVan=h=>h&&h.tel?`<div>🩺 ${telLink(h.tel,"Bel huisarts"+(h.naam?" ("+esc(h.naam)+")":"")+": "+esc(h.tel))}</div>`:'<div class="klein">Geen huisarts bekend</div>';
-const cpRegel=cid=>{ const c=clById(cid); return eigenTel(c)+cpVan(c?.cp)+haVan(c?.ha); };
+const TOEGANG={kluis:"Sleutelkluis of code",houder:"Sleutelhouder in de buurt",zelf:"Alleen de cliënt doet open"};
+const houderVan=h=>h&&h.tel?`<div>🗝 ${telLink(h.tel,"Bel sleutelhouder "+esc(h.naam)+": "+esc(h.tel))}</div>`:"";
+const reserve=c=>(c.toegang==="kluis"&&c.sleutel)||(c.toegang==="houder"&&c.houder?.tel);   // toegang als de cliënt niet opendoet
+const cpRegel=cid=>{ const c=clById(cid); return eigenTel(c)+cpVan(c?.cp)+houderVan(c?.houder)+haVan(c?.ha); };
 const meldingen=(dag,mw)=>(signalen(dag)[mw]?.meld||[]).filter(m=>m.d===dagNr(dag)||m.d===7);
 const meldHtml=l=>l.map(m=>`<div class="${m.soort==="Let op"?"letop":"waarsch"}"><b>${m.soort}:</b> ${esc(m.tekst)}</div>`).join("");
 
@@ -506,7 +512,9 @@ function schermPlan(){
   ${p.rest.length?`<div class="waarsch"><b>Nog niet toegewezen (${p.rest.length}):</b> niemand met dit rooster en deze bevoegdheid. Wijs toch iemand toe.
   ${p.rest.map(k=>`<div class="stop"><span style="flex:1">${hm(k.tijd)} ${esc(k.naam)}</span><select data-inzet="${k.id}" aria-label="Toewijzen"><option value="">toewijzen aan…</option>${inzetbaar(ui.dag,ui.dp).filter(q=>mag({mw:q},k)).map(q=>`<option value="${q.id}">${esc(q.naam)}${buitenRooster(q,ui.dag,ui.dp)?" (buiten rooster)":""}</option>`).join("")}</select></div>`).join("")}</div>`:""}
   ${ui.dag<db.cao.van||ui.dag>db.cao.tot?`<div class="letop">${esc(db.cao.naam)} geldt van ${nl(db.cao.van)} tot en met ${nl(db.cao.tot)}. Werk de cao-regels bij.</div>`:""}
+  ${buitenBlok()}
   ${spoedBlok()}
+  ${toegangsRisico()}
   ${aanvraagBlok()}
   ${beheerSignalen(ui.dag)}
   ${uitvalBlok()}
@@ -543,6 +551,7 @@ function handmatig(actie){
 }
 function schermCl(){
   return `<div class="balk"><button class="p" data-a="clform" data-v="0">+ Intake nieuwe cliënt</button></div>
+  ${toegangsRisico()}
   ${noodBlok()}
   ${controleBlok()}
   <div class="tabel"><table><tr><th>Cliënt</th><th>Zorgmomenten</th><th>Toegang / bijzonderheden</th><th></th></tr>
@@ -672,6 +681,27 @@ const overgenomen=(dag,id)=>db.uitval.find(u=>u.dag===dag&&u.over.includes(id));
 function noodBlok(){
   const l=db.clients.filter(c=>!c.einde&&(!c.cp?.tel||!c.ha?.tel));
   return l.length?`<div class="letop"><b>Noodgegevens onvolledig (${l.length}):</b> ${l.map(c=>esc(c.naam)+" ("+[!c.cp?.tel&&"geen contactpersoon",!c.ha?.tel&&"geen huisarts"].filter(Boolean).join(", ")+")").join("; ")}</div>`:"";
+}
+function toegangsRisico(){
+  const l=db.clients.filter(c=>!c.einde&&!reserve(c));
+  return l.length?`<div class="waarsch"><b>Geen toegang geregeld als de cliënt niet opendoet (${l.length}):</b> ${l.map(c=>esc(c.naam)).join(", ")}. Beslis of de zorg zo kan starten of doorgaan.</div>`:"";
+}
+function buitenBlok(){
+  return db.buiten.filter(x=>!x.klaar).map(x=>`<div class="waarsch"><b>Niet naar binnen:</b> ${esc(x.naam)}, gemeld door ${esc(x.door)} op ${nl(x.dag)} ${esc(x.tijd)}. ${esc(x.stand)}. <button data-a="buitenok" data-v="${x.id}">Opgelost</button></div>`).join("");
+}
+function buitenForm(cid){
+  const c=clById(cid); if(!c) return;
+  logboek("Sleutelinfo bekeken (niet naar binnen): "+c.naam);
+  form("Kan niet naar binnen: "+esc(c.naam),
+    `<div class="waarsch"><b>Hoor je kermen, roepen of vrees je het ergste? Bel direct 112 en blijf.</b> ${telLink("112","Bel 112")}<br>Praat door de deur of brievenbus om gerust te stellen.</div>
+     ${c.sleutel?`<div>🔑 ${esc(c.sleutel)}</div>`:""}${cpRegel(c.id)}<p>${belKnoppen()}</p>
+     ${keuze("Stand van zaken","stand",["Nog niet binnen","112 gebeld","Binnen gekomen"].map(x=>[x,x]),"Nog niet binnen")}
+     <p class="klein">Ga niet weg voordat de leiding of 112 het overneemt.</p>`,
+    f=>{
+      db.buiten=db.buiten.filter(x=>x.klaar||x.cid!==c.id);
+      db.buiten.push({id:db.nid++,cid:c.id,naam:c.naam,door:mwById(ui.mw).naam,dag:vandaag,tijd:new Date().toLocaleTimeString("nl-NL",{hour:"2-digit",minute:"2-digit"}),stand:f.get("stand"),klaar:""});
+      bewaar("Niet naar binnen: "+c.naam+" ("+f.get("stand")+")");
+    });
 }
 function uitvalBlok(){
   return db.uitval.filter(u=>u.dag===ui.dag).map(u=>`<div class="waarsch"><b>Ziekmelding:</b> ${esc(u.naam)} (${NAAM[u.dp].toLowerCase()}, na ${hm(u.tijd)}). ${u.over.length} bezoeken overgedragen. Informeer de collega's.
@@ -848,7 +878,7 @@ function schermHelp(){
   blok("Nieuwe cliënt",["Ga naar Cliënten en kies Intake.","Vul per zorgmoment dagdeel, zorgcode, voorkeurstijd, marge, zorgtijd en dagen in.","Noteer alleen de toegangsinformatie die nodig is.","Stopt de zorg, kies dan Einde zorg."])+
   blok("Personeel",["Ga naar Personeel en kies In dienst, Wijzig of Uit dienst.","Zet Achtervang aan voor wie alleen gaten vult.","Meld ziekte bij de gekozen datum: de routes worden opnieuw berekend."])+
   blok("Planning",["Kies datum en ochtend of avond.","Controleer rode meldingen en 'Niet ingepland'.","Verschuif bezoeken met de pijlen, of kies een andere route of medewerker.","Zorgplicht gaat voor, behalve bij een calamiteit zoals overlijden of ziekte: dan is de medewerker direct vrij en neemt een collega het over. Een bezoek vervalt nooit door een melding. Geel is let op, rood is een echt probleem dat je oplost of vastlegt. Wettelijke grenzen blijven gelden."])+
-  blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers.","Bij ziekte of spoed schakel je altijd met de leiding, zelf of via iemand anders.","Word je ziek onderweg: druk op Ziek melden. Wil je een dag niet werken: ruil eerst (Dienst ruilen), anders Vrij vragen.","Bij ruilen moet je collega ook akkoord geven; tot dan geldt het rooster.","Geef je dagen en uren door bij Mijn beschikbaarheid.","Is aanbellen of toegang anders: druk bij de cliënt op Aanbellen / toegang wijzigen.","Storing aan een auto van de zaak: druk op Storing auto melden en kies het kenteken. Onveilig? Bel meteen.","Past de zorgtijd niet: druk bij de cliënt op Zorgtijd past niet. De planning verandert pas als beheer dat doet."])+
+  blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers.","Kom je niet binnen: druk bij de cliënt op Ik kan niet naar binnen. Bij twijfel 112 en blijf.","Bij ziekte of spoed schakel je altijd met de leiding, zelf of via iemand anders.","Word je ziek onderweg: druk op Ziek melden. Wil je een dag niet werken: ruil eerst (Dienst ruilen), anders Vrij vragen.","Bij ruilen moet je collega ook akkoord geven; tot dan geldt het rooster.","Geef je dagen en uren door bij Mijn beschikbaarheid.","Is aanbellen of toegang anders: druk bij de cliënt op Aanbellen / toegang wijzigen.","Storing aan een auto van de zaak: druk op Storing auto melden en kies het kenteken. Onveilig? Bel meteen.","Past de zorgtijd niet: druk bij de cliënt op Zorgtijd past niet. De planning verandert pas als beheer dat doet."])+
   blok("Beheer per maand",["Ga naar Logboek voor een uitdraai van alle aanpassingen per gebruiker.","Ga naar Kilometers, controleer en exporteer.","Loop de verwijderlijst na bij Privacy (AVG).","Controleer of de cao-regels nog geldig zijn."]);
 }
 function verlopen(){
@@ -903,7 +933,7 @@ function schermApp(){
     <span class="tag">${regCode(s.k.code)}</span>${regNaam(s.k.code)} (${s.k.duur} min)${losTag(s.k)}${s.k.cid?cpRegel(s.k.cid):""}${nogControle(s.k.cid)&&!s.k.los?`<div class="waarsch">Zorg nog niet gecontroleerd. ${nogControle(s.k.cid).oud?"Eerder: "+esc(nogControle(s.k.cid).oud.join("; ")):"Nieuwe cliënt"}. Twijfel je? Bel eerst.</div>`:""}
     ${s.k.bijz?`<div class="laat">⚠ ${esc(s.k.bijz)}</div>`:""}
     ${s.k.sleutel?(ui.open[s.k.id]?`<div>🔑 ${esc(s.k.sleutel)}</div>`:`<div><button data-a="sleutel" data-v="${s.k.id}">🔑 Toon toegang</button></div>`):""}
-    ${s.k.cid?`<div><button data-a="toegang" data-v="${s.k.cid}">✎ Aanbellen / toegang wijzigen</button></div>`:""}
+    ${s.k.cid?`<div><button data-a="toegang" data-v="${s.k.cid}">✎ Aanbellen / toegang wijzigen</button></div><div><button class="r" data-a="buiten" data-v="${s.k.cid}">Ik kan niet naar binnen</button></div>`:""}
     <div>${gemeld(s.k)?"✔ Signaal zorgtijd gegeven":`<button data-a="tijdsig" data-v="${s.k.id}">⏱ Zorgtijd past niet</button>`}</div></div>`).join("")+
     appKnop(m.dp)).join("")}
   ${extra.map(l=>`<div class="kaart"><div class="tijd">${hm(l.tijd)}</div><b>${esc(clById(l.cid)?.naam||l.naam)}</b><br>${esc(clById(l.cid)?.adres||l.adres)}<br>Losse afspraak · ${regCode(l.code)} (${l.duur} min)${l.cid?cpRegel(l.cid):""}</div>`).join("")}
@@ -1274,6 +1304,9 @@ function clForm(id){
      <p><label><input type="checkbox" name="geencp" ${c.geenCp?"checked":""}> Geen contactpersoon (gevraagd: heeft niemand of wil het niet)</label></p>
      <p class="klein">Vraag altijd door: in nood kan dit van levensbelang zijn. Zorg mag er niet om worden geweigerd.</p>
      <div class="rij">${veld("Huisarts: praktijk","hanaam",c.ha?.naam||"","text",'maxlength="60"')}${veld("Telefoon huisarts","hatel",c.ha?.tel||"","tel",'maxlength="20"')}</div>
+     ${keuze("Hoe komt de zorgverlener binnen als de cliënt niet kan opendoen?","toegang",[["","— kies —"],...Object.entries(TOEGANG)],c.toegang||"")}
+     <div class="rij">${veld("Sleutelhouder: naam","shnaam",c.houder?.naam||"","text",'maxlength="60"')}${veld("Telefoon sleutelhouder","shtel",c.houder?.tel||"","tel",'maxlength="20"')}</div>
+     <p class="klein">Regel dit vóór de start van de zorg en leg het vast in de zorgovereenkomst.</p>
      ${veld("Sleutel / toegang (alleen wat nodig is)","sleutel",c.sleutel)}${veld("Bijzonderheden voor de route","bijz",c.bijz)}
      ${Array.from({length:n},(_,i)=>momentVelden(i,c.momenten[i])).join("")}
      <p class="klein">Ingevoerd door ${beheerder()}. Wijzig je de zorg, dan controleert de andere beheerder.</p>`,
@@ -1293,7 +1326,12 @@ function clForm(id){
       if(!cp.tel&&!geenCp) return "Vul een contactpersoon met telefoonnummer in, of vink 'Geen contactpersoon' aan.";
       if(cp.tel&&geenCp) return "Kies: een contactpersoon of 'Geen contactpersoon'.";
       if(!ha.tel) return "Vul het telefoonnummer van de huisarts in.";
-      const nw={tel,cp,ha,geenCp,geb:f.get("geb"),naam:f.get("naam"),adres:f.get("adres"),x:+f.get("x"),y:+f.get("y"),vast:+f.get("vast"),sleutel:f.get("sleutel"),bijz:f.get("bijz"),momenten:mom};
+      const toegang=f.get("toegang"), houder={naam:f.get("shnaam").trim(),tel:f.get("shtel").trim()};
+      if(!toegang) return "Kies hoe de zorgverlener binnenkomt.";
+      if(telFout(houder.tel)) return "Controleer het telefoonnummer.";
+      if(toegang==="kluis"&&!f.get("sleutel").trim()) return "Vul bij Sleutel / toegang de plek en code in.";
+      if(toegang==="houder"&&(!houder.naam||!houder.tel)) return "Vul naam en telefoon van de sleutelhouder in.";
+      const nw={tel,cp,ha,geenCp,toegang,houder,geb:f.get("geb"),naam:f.get("naam"),adres:f.get("adres"),x:+f.get("x"),y:+f.get("y"),vast:+f.get("vast"),sleutel:f.get("sleutel"),bijz:f.get("bijz"),momenten:mom};
       const voor=id?zorgTekst(c):null, anders=!id||voor.join("|")!==zorgTekst(nw).join("|");
       if(anders) nw.controle={door:beheerder(),d:vandaag,oud:id&&c.controle?c.controle.oud:voor};
       if(id){ Object.assign(c,nw); db.hand={}; } else db.clients.push({id:db.nid++,einde:"",...nw});
@@ -1356,6 +1394,8 @@ const ACT={
   vrijgeven:()=>{ if(confirm("Rooster van deze 4 weken vrijgeven? Ook geruilde diensten kunnen dan verschuiven.")) roosterVast(false); },
   ruil:ruilForm,
   spoed:spoedForm,
+  buiten:v=>buitenForm(+v),
+  buitenok:v=>{const x=db.buiten.find(x=>x.id===+v); if(!x) return; x.klaar=beheerder()+" "+vandaag; bewaar("Niet naar binnen opgelost: "+x.naam);},
   spoedok:v=>{const x=db.spoed.find(x=>x.id===+v); if(!x) return; x.klaar=beheerder()+" "+vandaag; bewaar("Spoedmelding, contact bevestigd door leiding: "+mwById(x.mw).naam);},
   ruilja:v=>ruilAntwoord(+v,"ja"),
   ruilnee:v=>ruilAntwoord(+v,"nee"),
@@ -1369,12 +1409,12 @@ const ACT={
   tijdklaar:v=>{const t=db.tijdsig.find(t=>t.id===+v); if(!t) return; t.klaar=beheerder()+" "+vandaag; bewaar("Signaal zorgtijd afgehandeld: "+t.naam);},
   mwform:v=>mwForm(+v),
   cleinde:v=>{const c=clById(+v); form("Einde zorg: "+esc(c.naam), veld("Laatste zorgdag","d",vandaag,"date","required"),
-    f=>{c.einde=f.get("d"); c.sleutel=""; delete c.ha; delete c.cp; delete c.tel; db.toegang=db.toegang.filter(t=>t.cid!==c.id); db.hand={}; bewaar("Einde zorg: "+c.naam+" (sleutelinfo gewist)");});},
+    f=>{c.einde=f.get("d"); c.sleutel=""; delete c.ha; delete c.cp; delete c.houder; delete c.tel; db.toegang=db.toegang.filter(t=>t.cid!==c.id); db.hand={}; bewaar("Einde zorg: "+c.naam+" (sleutelinfo gewist)");});},
   uit:v=>{const s=mwById(+v); form("Uit dienst: "+esc(s.naam), veld("Laatste werkdag","d",vandaag,"date","required"),
     f=>{s.uit=f.get("d"); db.clients.forEach(c=>{if(c.vast===s.id)c.vast=0}); db.hand={}; bewaar("Uit dienst: "+s.naam);});},
   ziek:v=>{const s=mwById(+v), i=s.ziek.indexOf(ui.dag); if(i<0) s.ziek.push(ui.dag); else s.ziek.splice(i,1); delete db.hand[ui.dag+"o"]; delete db.hand[ui.dag+"a"]; bewaar((i<0?"Ziek: ":"Beter: ")+s.naam+" "+nl(ui.dag));},
   wis:v=>{const [soort,id]=v.split(","); if(!confirm("Definitief verwijderen? Dit kan niet terug.")) return;
-    if(soort==="c"){ db.clients=db.clients.filter(c=>c.id!==+id); db.los=db.los.filter(l=>l.cid!==+id); db.tijdsig=db.tijdsig.filter(t=>t.cid!==+id); db.toegang=db.toegang.filter(t=>t.cid!==+id); }
+    if(soort==="c"){ db.clients=db.clients.filter(c=>c.id!==+id); db.los=db.los.filter(l=>l.cid!==+id); db.tijdsig=db.tijdsig.filter(t=>t.cid!==+id); db.buiten=db.buiten.filter(x=>x.cid!==+id); db.toegang=db.toegang.filter(t=>t.cid!==+id); }
     else { db.staff=db.staff.filter(s=>s.id!==+id); db.ruil=db.ruil.filter(t=>t.van!==+id&&t.naar!==+id); db.aanvraag=db.aanvraag.filter(a=>a.mw!==+id); db.besch=db.besch.filter(b=>b.mw!==+id); db.spoed=db.spoed.filter(x=>x.mw!==+id); Object.keys(db.vast).forEach(k=>db.vast[k]=db.vast[k].filter(i=>i!==+id)); db.uitval=db.uitval.filter(u=>u.mw!==+id); db.los.forEach(l=>{if(l.mw===+id) l.mw=0}); }
     db.hand={}; bewaar("Gegevens verwijderd ("+(soort==="c"?"cliënt":"medewerker")+" nr. "+id+")");},
   sleutel:v=>{ui.open[v]=true; logboek("Sleutelinfo bekeken, bezoek "+v); try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}},
