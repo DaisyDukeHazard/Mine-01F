@@ -157,7 +157,9 @@ db.besch=db.besch||[];                // doorgegeven beschikbaarheid
 db.buiten=db.buiten||[];              // zorgverlener kan niet naar binnen
 db.spoed=db.spoed||[];                // spoedmeldingen: overlijden, ziekte, calamiteit
 db.tel=db.tel||{B:"",C:""};
-db.onsUrl=db.onsUrl||"";              // webadres van Ons Medicatie; de routeapp bewaart zelf niets medisch           // telefoonnummers van de leiding
+// knoppen naar andere pakketten; de routeapp bewaart zelf niets medisch
+db.knoppen=db.knoppen||[{naam:"📁 Zorgdossier",url:""},{naam:"💊 Medicatie",url:db.onsUrl||""},{naam:"",url:""},{naam:"",url:""}];
+delete db.onsUrl;           // telefoonnummers van de leiding
 db.autos=db.autos||[{id:1,kenteken:"DEMO-01",actief:true},{id:2,kenteken:"DEMO-02",actief:true},{id:3,kenteken:"DEMO-03",actief:true}];
 let cache={};
 /* Automatisch opschonen bij openen. Fiscaal: hele kalenderjaren na het jaar van de gegevens. */
@@ -470,6 +472,12 @@ const haVan=h=>h&&h.tel?`<div>🩺 ${telLink(h.tel,"Bel huisarts"+(h.naam?" ("+e
 const TOEGANG={familie:"Familie (contactpersoon) heeft een sleutel",kluis:"Sleutelkluis of code",houder:"Sleutelhouder in de buurt",zelf:"Alleen de cliënt doet open"};
 const houderVan=h=>h&&h.tel?`<div>🗝 ${telLink(h.tel,"Bel sleutelhouder "+esc(h.naam)+": "+esc(h.tel))}</div>`:"";
 const reserve=c=>(c.toegang==="familie"&&c.cp?.tel)||(c.toegang==="kluis"&&c.sleutel)||(c.toegang==="houder"&&c.houder?.tel);   // toegang als de cliënt niet opendoet
+/* {nr} in het adres wordt het cliëntnummer in het andere pakket */
+const knoppenVan=k=>{ const c=clById(k.cid), adres=c?.adres||k.adres;
+  return `<div class="balk" style="margin:6px 0">${db.knoppen.map((b,i)=>{ if(!b.naam) return "";
+    const heeftNr=b.url.includes("{nr}"), url=heeftNr?(c?.extnr?b.url.replaceAll("{nr}",encodeURIComponent(c.extnr)):""):b.url;
+    return url?`<a href="${esc(url)}" target="_blank" rel="noopener noreferrer">${esc(b.naam)}</a>`:`<button data-a="knopleeg" data-v="${i}">${esc(b.naam)}</button>`; }).join("")}
+    ${adres?`<a href="https://www.google.com/maps/dir/?api=1&destination=${encodeURIComponent(adres)}" target="_blank" rel="noopener noreferrer">🧭 Navigeer</a>`:""}</div>`; };
 const cpRegel=cid=>{ const c=clById(cid); return eigenTel(c)+cpVan(c?.cp)+houderVan(c?.houder)+haVan(c?.ha); };
 const meldingen=(dag,mw)=>(signalen(dag)[mw]?.meld||[]).filter(m=>m.d===dagNr(dag)||m.d===7);
 const meldHtml=l=>l.map(m=>`<div class="${m.soort==="Let op"?"letop":"waarsch"}"><b>${m.soort}:</b> ${esc(m.tekst)}</div>`).join("");
@@ -564,7 +572,8 @@ function schermCl(){
 function schermMw(){
   const actief=db.staff.filter(s=>!s.uit||s.uit>=vandaag).length;
   return `<div class="balk"><button class="p" data-a="mwform" data-v="0">+ In dienst</button><span class="klein">${actief} van maximaal 20 medewerkers</span></div>
-  <div class="kaart"><h3>Koppeling met Ons</h3><label class="veld">Webadres van Ons Medicatie (begint met https://)<input type="url" id="onsurl" value="${esc(db.onsUrl)}" maxlength="200"></label></div>
+  <div class="kaart"><h3>Knoppen bij elke cliënt</h3><p class="klein">Adres begint met https://. Zet {nr} op de plek van het cliëntnummer, dan opent de knop direct de juiste persoon (als het pakket dat ondersteunt). Lege naam = geen knop.</p>
+  ${db.knoppen.map((k,i)=>`<div class="rij"><label class="veld">Naam knop<input data-knop="${i},naam" value="${esc(k.naam)}" maxlength="30"></label><label class="veld">Webadres<input type="url" data-knop="${i},url" value="${esc(k.url)}" maxlength="200"></label></div>`).join("")}</div>
   <div class="kaart"><h3>Telefoon leiding (voor spoed)</h3><div class="rij">${LEIDING.map(([k,n])=>`<label class="veld">${n}<input type="tel" data-tel="${k}" value="${esc(db.tel[k])}" maxlength="20"></label>`).join("")}</div></div>
   <div class="tabel"><table><tr><th>Naam</th><th>Niveau</th><th>Uren/week</th><th>Werkdagen</th><th>Dienst</th><th></th></tr>
   ${db.staff.map(s=>`<tr><td><b>${esc(s.naam)}</b>${s.tel?"<br>📞 "+telLink(s.tel,esc(s.tel)):""}${s.cp?.tel?`<br><span class="klein">Bij nood: ${esc(s.cp.naam)}${s.cp.rol?" ("+esc(s.cp.rol)+")":""} ${telLink(s.cp.tel,esc(s.cp.tel))}</span>`:""}${s.achtervang?' <span class="tag">achtervang</span>':""}${s.uit?`<br><span class="laat">uit dienst ${nl(s.uit)}</span>`:""}</td><td>${s.niveau}</td><td>${s.uren}</td><td>${s.dagen.map(d=>DAGEN[d]).join(" ")}</td><td>${s.dienst}</td>
@@ -939,7 +948,7 @@ function schermApp(){
     <span class="tag">${regCode(s.k.code)}</span>${regNaam(s.k.code)} (${s.k.duur} min)${losTag(s.k)}${s.k.cid?cpRegel(s.k.cid):""}${nogControle(s.k.cid)&&!s.k.los?`<div class="waarsch">Zorg nog niet gecontroleerd. ${nogControle(s.k.cid).oud?"Eerder: "+esc(nogControle(s.k.cid).oud.join("; ")):"Nieuwe cliënt"}. Twijfel je? Bel eerst.</div>`:""}
     ${s.k.bijz?`<div class="laat">⚠ ${esc(s.k.bijz)}</div>`:""}
     ${s.k.sleutel?(ui.open[s.k.id]?`<div>🔑 ${esc(s.k.sleutel)}</div>`:`<div><button data-a="sleutel" data-v="${s.k.id}">🔑 Toon toegang</button></div>`):""}
-    ${s.k.cid?`<div><button data-a="toegang" data-v="${s.k.cid}">✎ Aanbellen / toegang wijzigen</button></div><div><button class="r" data-a="buiten" data-v="${s.k.cid}">Niet binnen / geen zorg gewenst</button></div><div>${db.onsUrl?`<a href="${esc(db.onsUrl)}" target="_blank" rel="noopener noreferrer">💊 Medicatie in Ons</a>`:`<button data-a="onsleeg">💊 Medicatie in Ons</button>`}</div>`:""}
+    ${s.k.cid?`<div><button data-a="toegang" data-v="${s.k.cid}">✎ Aanbellen / toegang wijzigen</button></div><div><button class="r" data-a="buiten" data-v="${s.k.cid}">Niet binnen / geen zorg gewenst</button></div>${knoppenVan(s.k)}`:""}
     <div>${gemeld(s.k)?"✔ Signaal zorgtijd gegeven":`<button data-a="tijdsig" data-v="${s.k.id}">⏱ Zorgtijd past niet</button>`}</div></div>`).join("")+
     appKnop(m.dp)).join("")}
   ${extra.map(l=>`<div class="kaart"><div class="tijd">${hm(l.tijd)}</div><b>${esc(clById(l.cid)?.naam||l.naam)}</b><br>${esc(clById(l.cid)?.adres||l.adres)}<br>Losse afspraak · ${regCode(l.code)} (${l.duur} min)${l.cid?cpRegel(l.cid):""}</div>`).join("")}
@@ -1304,6 +1313,7 @@ function clForm(id){
      <div class="rij">${veld("Naam","naam",c.naam,"text","required")}${veld("Adres","adres",c.adres,"text","required")}</div>
      <div class="rij">${veld("Postcode","pc")}${veld("Huisnummer","hnr")}${veld("Toevoeging","htv")}<button type="button" data-zoek>Zoek adres</button></div>
      <p class="klein" id="adresuit">Zoeken vult adres en ligging automatisch in.</p>
+     ${veld("Cliëntnummer in dossierpakket (geen BSN)","extnr",c.extnr||"","text",'maxlength="30"')}
      <div class="rij">${veld("Ligging oost, km","x",c.x,"number","step=0.01")}${veld("Ligging noord, km","y",c.y,"number","step=0.01")}</div>
      <div class="rij">${veld("Geboortedatum","geb",c.geb||"","date",`required max="${vandaag}"`)}${veld("Telefoon cliënt","tel",c.tel||"","tel",'maxlength="20"')}${keuze("Vaste medewerker","vast",[[0,"geen voorkeur"],...db.staff.filter(s=>!s.uit).map(s=>[s.id,s.naam])],c.vast)}</div>
      <div class="rij">${veld("Contactpersoon: naam","cpnaam",c.cp?.naam||"","text",'maxlength="60"')}${veld("Relatie (dochter, buur…)","cprol",c.cp?.rol||"","text",'maxlength="30"')}${veld("Telefoon contactpersoon","cptel",c.cp?.tel||"","tel",'maxlength="20"')}</div>
@@ -1339,7 +1349,9 @@ function clForm(id){
       if(toegang==="familie"&&!cp.tel) return "Vul bij contactpersoon het familielid met telefoonnummer in.";
       if(toegang==="kluis"&&!f.get("sleutel").trim()) return "Vul bij Sleutel / toegang de plek en code in.";
       if(toegang==="houder"&&(!houder.naam||!houder.tel)) return "Vul naam en telefoon van de sleutelhouder in.";
-      const nw={tel,cp,ha,geenCp,toegang,houder,afspraak:f.get("afspraak").trim(),geb:f.get("geb"),naam:f.get("naam"),adres:f.get("adres"),x:+f.get("x"),y:+f.get("y"),vast:+f.get("vast"),sleutel:f.get("sleutel"),bijz:f.get("bijz"),momenten:mom};
+      const extnr=f.get("extnr").trim();
+      if(/^\d{9}$/.test(extnr)) return "Dit lijkt een BSN. Gebruik het cliëntnummer uit het dossierpakket.";
+      const nw={extnr,tel,cp,ha,geenCp,toegang,houder,afspraak:f.get("afspraak").trim(),geb:f.get("geb"),naam:f.get("naam"),adres:f.get("adres"),x:+f.get("x"),y:+f.get("y"),vast:+f.get("vast"),sleutel:f.get("sleutel"),bijz:f.get("bijz"),momenten:mom};
       const voor=id?zorgTekst(c):null, anders=!id||voor.join("|")!==zorgTekst(nw).join("|");
       if(anders) nw.controle={door:beheerder(),d:vandaag,oud:id&&c.controle?c.controle.oud:voor};
       if(id){ Object.assign(c,nw); db.hand={}; } else db.clients.push({id:db.nid++,einde:"",...nw});
@@ -1402,7 +1414,7 @@ const ACT={
   vrijgeven:()=>{ if(confirm("Rooster van deze 4 weken vrijgeven? Ook geruilde diensten kunnen dan verschuiven.")) roosterVast(false); },
   ruil:ruilForm,
   spoed:spoedForm,
-  onsleeg:()=>alert("Nog geen adres van Ons ingevuld. Dat doet beheer bij Personeel."),
+  knopleeg:v=>alert(db.knoppen[v].url?"Bij deze cliënt ontbreekt het cliëntnummer. Dat vult beheer in bij Cliënten.":"Nog geen webadres ingevuld. Dat doet beheer bij Personeel."),
   buiten:v=>buitenForm(+v),
   buitenok:v=>{const x=db.buiten.find(x=>x.id===+v); if(!x) return; x.klaar=beheerder()+" "+vandaag; bewaar("Niet naar binnen opgelost: "+x.naam);},
   spoedok:v=>{const x=db.spoed.find(x=>x.id===+v); if(!x) return; x.klaar=beheerder()+" "+vandaag; bewaar("Spoedmelding, contact bevestigd door leiding: "+mwById(x.mw).naam);},
@@ -1441,8 +1453,8 @@ document.addEventListener("change",e=>{
   if(t.id==="kiesdag"&&t.value){ui.dag=t.value; teken();}
   if(["logwie","logvan","logtot"].includes(t.id)){ui.log[t.id.slice(3)]=t.value; teken();}
   if(t.id==="loginzage"){ui.log.inzage=t.checked; teken();}
-  if(t.id==="onsurl"){ const u=t.value.trim();
-    if(u&&!/^https:\/\/[^\s]+$/i.test(u)) alert("Het adres moet beginnen met https://"); else { db.onsUrl=u; bewaar("Webadres Ons aangepast"); } teken(); }
+  if(t.dataset.knop){ const [i,veldnaam]=t.dataset.knop.split(","), w=t.value.trim();
+    if(veldnaam==="url"&&w&&!/^https:\/\/[^\s]+$/i.test(w)) alert("Het adres moet beginnen met https://"); else { db.knoppen[i][veldnaam]=w; bewaar("Knop aangepast"); } teken(); }
   if(t.dataset.tel){db.tel[t.dataset.tel]=t.value.trim(); bewaar("Telefoonnummer leiding aangepast"); teken();}
   if(t.id==="kiesmw"){ui.mw=+t.value; ui.open={}; teken();}
   if(t.id==="kiesreg"){db.reg=t.value; bewaar("Registratie: "+(t.value==="int"?"integrale code 1031":"losse codes")); teken();}
