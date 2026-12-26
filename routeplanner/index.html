@@ -79,6 +79,9 @@ const CODES = {
   "1004":{n:"Gespecialiseerde verpleging", vpk:true},
   "1005":{n:"Advies, instructie en voorlichting", vpk:true}
 };
+/* Bij integrale registratie vallen 1000 en 1002 samen onder 1031. De soort zorg blijft bewaard. */
+const regCode=c=>db.reg==="int"&&(c==="1000"||c==="1002")?"1031":c;
+const regNaam=c=>regCode(c)==="1031"?"Integrale verpleging en verzorging":CODES[c].n;
 const $ = s => document.querySelector(s);
 const esc = v => String(v ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));
 const hm = m => String(Math.floor(m/60)).padStart(2,"0")+":"+String(Math.round(m%60)).padStart(2,"0");
@@ -97,25 +100,26 @@ const volgendeMaandag = plus(vandaag, (7-dagNr(vandaag))%7 || 7);
 function demo(){
   let z=7; const rnd=()=>(z=(z*16807)%2147483647)/2147483647;
   const kies=a=>a[Math.floor(rnd()*a.length)];
-  const mw=(id,naam,niveau,uren,dienst,dagen)=>({id,naam,niveau,uren,dienst,dagen,in:"2025-01-06",uit:"",ziek:[]});
+  const mw=(id,naam,uren,dienst,dagen)=>({id,naam,niveau:"VIG",uren,dienst,dagen,in:"2025-01-06",uit:"",ziek:[],
+    thuis:{x:+(0.5+rnd()*9).toFixed(2), y:+(0.5+rnd()*7).toFixed(2)}});
   const alle=[0,1,2,3,4,5,6];
   const staff=[
-    mw(1,"Anouk","VPK",32,"beide",[0,1,2,3,4]), mw(2,"Bram","VPK",28,"beide",[0,2,3,5,6]),
-    mw(3,"Chantal","VIG",24,"ochtend",[0,1,3,4,5]), mw(4,"Daan","VIG",32,"beide",[1,2,3,4,6]),
-    mw(5,"Esra","VPK",24,"avond",alle), mw(6,"Femke","VIG",20,"ochtend",[0,1,2,5,6]),
-    mw(7,"Gijs","VIG",24,"beide",[2,3,4,5,6]), mw(8,"Hanna","VPK",32,"ochtend",[0,1,2,4,6]),
-    mw(9,"Ilias","VIG",20,"avond",alle), mw(10,"Joyce","VPK",28,"beide",[0,3,4,5,6]),
-    mw(11,"Kevin","VIG",32,"beide",alle), mw(12,"Lotte","VPK",24,"beide",alle),
-    mw(13,"Mila","VIG",24,"beide",[0,1,4,5,6])
+    mw(1,"Anouk",32,"beide",[0,1,2,3,4]), mw(2,"Bram",28,"beide",[0,2,3,5,6]),
+    mw(3,"Chantal",24,"ochtend",[0,1,3,4,5]), mw(4,"Daan",32,"beide",[1,2,3,4,6]),
+    mw(5,"Esra",24,"avond",alle), mw(6,"Femke",20,"ochtend",[0,1,2,5,6]),
+    mw(7,"Gijs",24,"beide",[2,3,4,5,6]), mw(8,"Hanna",32,"ochtend",[0,1,2,4,6]),
+    mw(9,"Ilias",20,"avond",alle), mw(10,"Joyce",28,"beide",[0,3,4,5,6]),
+    mw(11,"Kevin",32,"beide",alle), mw(12,"Lotte",24,"beide",alle),
+    mw(13,"Mila",24,"beide",[0,1,4,5,6])
   ];
   const achter=["Aalders","Bakker","Claassen","Dekker","Evers","Franken","Geerts","Hendriks","Jacobs","Kuipers","Lammers","Maas","Nijs","Peeters","Roos","Smits","Timmers","Verhagen","Willems","Zeeman"];
   const straat=["Lindelaan","Eikenhof","Molenpad","Parkweg","Tulpstraat","Beukenlaan","Wilgendreef","Kerkstraat"];
   const clients=[];
   for(let i=0;i<30;i++){
-    const vpk=rnd()<0.22, mom=[];
-    mom.push({dp:"o", code:vpk?kies(["1002","1002","1004"]):"1000", duur:kies([15,20,20,25,30,45]),
+    const mom=[];
+    mom.push({dp:"o", code:"1000", duur:kies([15,20,20,25,30,45]),
       tijd:420+15*Math.floor(rnd()*17), marge:kies([30,45,60]), dagen:rnd()<0.85?alle:[0,2,4]});
-    if(rnd()<0.55) mom.push({dp:"a", code:rnd()<0.2?"1002":"1000", duur:kies([10,15,20,30]),
+    if(rnd()<0.55) mom.push({dp:"a", code:"1000", duur:kies([10,15,20,30]),
       tijd:1020+15*Math.floor(rnd()*17), marge:kies([30,45,60]), dagen:alle});
     clients.push({id:i+1, naam:(rnd()<0.5?"Mevr. ":"Dhr. ")+achter[i%20]+(i>=20?" ("+(i+1)+")":""),
       adres:kies(straat)+" "+(1+Math.floor(rnd()*90)) , x:+(0.5+rnd()*9).toFixed(2), y:+(0.5+rnd()*7).toFixed(2),
@@ -123,11 +127,11 @@ function demo(){
       bijz:rnd()<0.2?kies(["Achterom lopen","Hond in huis","Slechthorend: hard bellen","Allergie voor latex"]):"",
       vast:0, momenten:mom, einde:""});
   }
-  return {staff, clients, los:[], hand:{}, log:[], bewaar:{client:3, mw:24, rit:7}, nid:100, start:{o:420, a:1020}, ritten:[]};
+  return {staff, clients, los:[], hand:{}, log:[], bewaar:{client:3, mw:24, rit:7}, nid:100, start:{o:420, a:1020}, ritten:[], reg:"los"};
 }
 
 /* ---------- opslag ---------- */
-const KEY="routeplanner-demo-v1";
+const KEY="routeplanner-demo-v2";
 let db;
 try{ db=JSON.parse(localStorage.getItem(KEY)); }catch(e){}
 if(!db || !db.staff) db=demo();
@@ -170,17 +174,18 @@ function taken(dag,dp){
   }
   return uit.sort((a,b)=>a.tijd-b.tijd);
 }
-function reken(seq,dp){
-  let t=db.start[dp], pos=BASIS, reis=0, wacht=0, laat=0, afst=0;
+function reken(seq,dp,mw){
+  const thuis=mw.thuis||BASIS;
+  let t=db.start[dp], pos=thuis, reis=0, wacht=0, laat=0, afst=0;
   const stops=seq.map(k=>{
     const r=rij(pos,k); reis+=r; afst+=km(pos,k); const aan=t+r, begin=Math.max(aan,k.tijd-k.marge);
     wacht+=begin-aan; const teLaat=Math.max(0,begin-(k.tijd+k.marge)); laat+=teLaat;
     t=begin+k.duur; pos=k; return {k,begin,eind:t,teLaat};
   });
-  return {stops, reis, wacht, laat, km:afst, duur:seq.length?t-db.start[dp]:0};
+  return {stops, reis, wacht, laat, km:afst, thuisKm:seq.length?km(thuis,seq[0]):0, duur:seq.length?t-db.start[dp]:0};
 }
-function kosten(seq,dp){
-  const r=reken(seq,dp);
+function kosten(seq,dp,mw){
+  const r=reken(seq,dp,mw);
   return r.reis + 0.3*r.wacht + 25*r.laat + 4*Math.max(0,r.duur-300) + r.duur*r.duur/1500;
 }
 const mag=(route,k)=>(!CODES[k.code].vpk || route.mw.niveau==="VPK");
@@ -189,10 +194,10 @@ function voegIn(routes,k,dp){
   const vast=k.vast && routes.find(r=>r.mw.id===k.vast && mag(r,k));
   for(const r of (vast?[vast]:routes)){
     if(!mag(r,k)) continue;
-    const oud=kosten(r.seq,dp);
+    const oud=kosten(r.seq,dp,r.mw);
     for(let i=0;i<=r.seq.length;i++){
       const s=r.seq.slice(); s.splice(i,0,k);
-      const d=kosten(s,dp)-oud;
+      const d=kosten(s,dp,r.mw)-oud;
       if(!best || d<best.d) best={d,r,i};
     }
   }
@@ -205,14 +210,14 @@ function verbeter(routes,dp){
     for(const r of routes) for(const k of r.seq.slice()){
       if(k.vast && r.mw.id===k.vast) continue;
       const i=r.seq.indexOf(k), zonder=r.seq.slice(); zonder.splice(i,1);
-      const bespaar=kosten(r.seq,dp)-kosten(zonder,dp);
+      const bespaar=kosten(r.seq,dp,r.mw)-kosten(zonder,dp,r.mw);
       let best=null;
       for(const q of routes){
         if(!mag(q,k)) continue;
-        const basis=q===r?zonder:q.seq, oud=kosten(basis,dp);
+        const basis=q===r?zonder:q.seq, oud=kosten(basis,dp,q.mw);
         for(let j=0;j<=basis.length;j++){
           const s=basis.slice(); s.splice(j,0,k);
-          const d=kosten(s,dp)-oud;
+          const d=kosten(s,dp,q.mw)-oud;
           if(!best||d<best.d) best={d,q,s};
         }
       }
@@ -253,7 +258,7 @@ function bouw(dag,dp,uren,bezet){
     return {routes,rest,hand:true};
   }
   // probeer een paar aantallen routes en kies het beste resultaat
-  const score=p=>p.rest.length*1e6+p.routes.reduce((s,r)=>{const x=reken(r.seq,dp);
+  const score=p=>p.rest.length*1e6+p.routes.reduce((s,r)=>{const x=reken(r.seq,dp,r.mw);
     return s+x.reis+x.laat*100+Math.max(0,x.duur-300)*20+Math.max(0,240-x.duur)*3},0);
   const basis=Math.max(1,Math.round(werk/270)), max=Math.max(1,pool.length);
   let res=maak(Math.min(Math.max(1,basis-1),max)), beste=score(res);
@@ -269,7 +274,7 @@ function week(dag){
   const uren={}, dagen={};
   for(let i=0;i<7;i++){
     const d=plus(ma,i), o=bouw(d,"o",uren,new Set()), a=bouw(d,"a",uren,new Set(o.routes.map(r=>r.mw.id)));
-    for(const [dp,p] of [["o",o],["a",a]]) for(const r of p.routes) uren[r.mw.id]=(uren[r.mw.id]||0)+reken(r.seq,dp).duur/60;
+    for(const [dp,p] of [["o",o],["a",a]]) for(const r of p.routes) uren[r.mw.id]=(uren[r.mw.id]||0)+reken(r.seq,dp,r.mw).duur/60;
     dagen[d]={o,a};
   }
   return cache[ma]={dagen,uren};
@@ -288,13 +293,13 @@ function teken(){
 function kaartSvg(routes){
   const P=p=>(p.x*60).toFixed(0)+","+((8-p.y)*55).toFixed(0);
   return `<svg viewBox="0 0 600 440" role="img" aria-label="Schematische kaart met routes">
-  ${routes.map((r,i)=>`<polyline fill="none" stroke="${KLEUR[i%8]}" stroke-width="2.5" points="${[BASIS,...r.seq].map(P).join(" ")}"/>`+
+  ${routes.map((r,i)=>`<polyline fill="none" stroke="${KLEUR[i%8]}" stroke-width="2.5" points="${[r.mw.thuis||BASIS,...r.seq].map(P).join(" ")}"/>`+
     r.seq.map(k=>{const [x,y]=P(k).split(",");return `<circle cx="${x}" cy="${y}" r="5" fill="${KLEUR[i%8]}"><title>${esc(k.naam)}</title></circle>`}).join("")).join("")}
-  <rect x="${BASIS.x*60-8}" y="${(8-BASIS.y)*55-8}" width="16" height="16" fill="#17242d"><title>Kantoor</title></rect></svg>`;
+  ${routes.map((r,i)=>{const [x,y]=P(r.mw.thuis||BASIS).split(",");return `<rect x="${x-6}" y="${y-6}" width="12" height="12" fill="${KLEUR[i%8]}"><title>Thuis ${esc(r.mw.naam)}</title></rect>`}).join("")}</svg>`;
 }
 function schermPlan(){
   const p=week(ui.dag).dagen[ui.dag][ui.dp];
-  const res=p.routes.map(r=>reken(r.seq,ui.dp));
+  const res=p.routes.map(r=>reken(r.seq,ui.dp,r.mw));
   const reis=res.reduce((s,r)=>s+r.reis,0), laat=res.reduce((s,r)=>s+r.stops.filter(x=>x.teLaat>0).length,0);
   return `<div class="balk">
     <button data-a="dag" data-v="-1" aria-label="Vorige dag">‹</button>
@@ -304,6 +309,7 @@ function schermPlan(){
     <button class="p" data-a="los">+ Losse afspraak</button>
     <button data-a="opnieuw">Opnieuw optimaliseren</button>
     <button data-a="print">Afdrukken</button>
+    <label>Registratie <select id="kiesreg"><option value="los">losse codes (1000–1005)</option><option value="int" ${db.reg==="int"?"selected":""}>integrale code 1031</option></select></label>
     <label>Starttijd ${NAAM[ui.dp].toLowerCase()}routes <input type="time" id="starttijd" value="${hm(db.start[ui.dp])}"></label>
   </div>
   <p class="klein">${p.routes.length} routes · ${p.routes.reduce((s,r)=>s+r.seq.length,0)} bezoeken · ${Math.round(reis)} min reistijd (schatting) · ${laat} buiten voorkeurstijd${p.hand?" · <b>handmatig aangepast</b>":""}</p>
@@ -314,7 +320,7 @@ function schermPlan(){
 }
 function losBuiten(){
   const l=db.los.filter(l=>l.dag===ui.dag && l.dp==="x");
-  return l.length?`<div class="kaart"><h3>Losse afspraken buiten de routes</h3>${l.map(l=>`<div class="stop"><span class="tijd">${hm(l.tijd)}</span><div>${esc(clById(l.cid)?.naam||l.naam)} · ${l.code} · ${l.duur} min · ${esc(mwById(l.mw)?.naam||"nog niet toegewezen")} <button data-a="losweg" data-v="${l.id}" class="r">verwijder</button></div></div>`).join("")}</div>`:"";
+  return l.length?`<div class="kaart"><h3>Losse afspraken buiten de routes</h3>${l.map(l=>`<div class="stop"><span class="tijd">${hm(l.tijd)}</span><div>${esc(clById(l.cid)?.naam||l.naam)} · ${regCode(l.code)} · ${l.duur} min · ${esc(mwById(l.mw)?.naam||"nog niet toegewezen")} <button data-a="losweg" data-v="${l.id}" class="r">verwijder</button></div></div>`).join("")}</div>`:"";
 }
 function routeKaart(r,i,x,p){
   const kort=x.duur<240?" · korter dan 4 uur":x.duur>300?" · <span class='laat'>langer dan 5 uur</span>":"";
@@ -322,7 +328,7 @@ function routeKaart(r,i,x,p){
   <div class="klein">${hm(db.start[ui.dp])}–${hm(db.start[ui.dp]+x.duur)} · ${(x.duur/60).toFixed(1).replace(".",",")} uur · ${Math.round(x.km)} km met de auto${kort}${ritTekst(ui.dag,ui.dp,r.mw.id)}</div>
   ${x.stops.map((s,j)=>`<div class="stop"><span class="tijd">${hm(s.begin)}</span><div style="flex:1">
     <b>${esc(s.k.naam)}</b>${s.k.los?' <span class="tag">los</span>':""}<br>
-    <span class="klein">${s.k.code} ${CODES[s.k.code].n} · ${s.k.duur} min · voorkeur ${hm(s.k.tijd)} ±${s.k.marge}</span>
+    <span class="klein">${regCode(s.k.code)} ${regNaam(s.k.code)} · ${s.k.duur} min · voorkeur ${hm(s.k.tijd)} ±${s.k.marge}</span>
     ${s.teLaat>0?`<div class="laat">${Math.round(s.teLaat)} min later dan gewenst</div>`:""}
     <div class="mini"><button data-a="schuif" data-v="${i},${j},-1" aria-label="Eerder">↑</button> <button data-a="schuif" data-v="${i},${j},1" aria-label="Later">↓</button>
     <select data-verplaats="${i},${j}" aria-label="Verplaats naar route"><option value="">verplaats naar…</option>${p.routes.map((q,n)=>n!==i&&mag(q,s.k)?`<option value="${n}">route ${n+1} ${esc(q.mw.naam)}</option>`:"").join("")}</select></div>
@@ -337,7 +343,7 @@ function schermCl(){
   return `<div class="balk"><button class="p" data-a="clform" data-v="0">+ Intake nieuwe cliënt</button></div>
   <div class="tabel"><table><tr><th>Cliënt</th><th>Zorgmomenten</th><th>Toegang / bijzonderheden</th><th></th></tr>
   ${db.clients.map(c=>`<tr><td><b>${esc(c.naam)}</b><br><span class="klein">${esc(c.adres)}${c.einde?"<br><span class='laat'>Einde zorg "+nl(c.einde)+"</span>":""}</span></td>
-   <td>${c.momenten.map(m=>`<span class="tag">${NAAM[m.dp]} ${hm(m.tijd)} · ${m.code} · ${m.duur} min · ${m.dagen.length===7?"dagelijks":m.dagen.map(d=>DAGEN[d]).join(" ")}</span>`).join(" ")}</td>
+   <td>${c.momenten.map(m=>`<span class="tag">${NAAM[m.dp]} ${hm(m.tijd)} · ${regCode(m.code)} · ${m.duur} min · ${m.dagen.length===7?"dagelijks":m.dagen.map(d=>DAGEN[d]).join(" ")}</span>`).join(" ")}</td>
    <td class="klein">${c.sleutel?"🔑 sleutelinfo aanwezig<br>":""}${esc(c.bijz)}</td>
    <td><button data-a="clform" data-v="${c.id}">Wijzig</button> ${c.einde?"":`<button class="r" data-a="cleinde" data-v="${c.id}">Einde zorg</button>`}</td></tr>`).join("")}</table></div>`;
 }
@@ -363,15 +369,15 @@ const rit=(dag,dp,mw)=>db.ritten.find(x=>x.dag===dag&&x.dp===dp&&x.mw===mw);
 function ritTekst(dag,dp,mw){ const x=rit(dag,dp,mw); return x?` · <b>afgemeld ${hm(x.eind)}, ${x.km} km</b>`:""; }
 function ritForm(dp){
   const r=week(ui.dag).dagen[ui.dag][dp].routes.find(r=>r.mw.id===ui.mw); if(!r) return;
-  const x=reken(r.seq,dp), nu=new Date(), dag=ui.dag, mw=r.mw;
+  const x=reken(r.seq,dp,r.mw), nu=new Date(), dag=ui.dag, mw=r.mw;
   form("Einde route",
-    `<p class="klein">Meld af bij vertrek vanaf het laatste adres.</p>
+    `<p class="klein">Meld af bij vertrek vanaf het laatste adres. Kilometers tellen vanaf thuis; de rit naar huis telt niet mee.</p>
      <div class="rij">${veld("Vertrektijd laatste adres","eind",hm(nu.getHours()*60+nu.getMinutes()),"time","required")}${veld("Gereden km","km",Math.round(x.km),"number","min=0 max=500 step=1 required")}</div>`,
     f=>{
       const eind=min(f.get("eind"));
       if(eind<=db.start[dp]) return "De vertrektijd moet na de starttijd "+hm(db.start[dp])+" liggen.";
       if(rit(dag,dp,mw.id)) return "Deze route is al afgemeld.";
-      db.ritten.push({id:db.nid++,dag,dp,mw:mw.id,naam:mw.naam,start:db.start[dp],eind,planEind:Math.round(db.start[dp]+x.duur),planKm:Math.round(x.km),km:+f.get("km")});
+      db.ritten.push({id:db.nid++,dag,dp,mw:mw.id,naam:mw.naam,start:db.start[dp],eind,planEind:Math.round(db.start[dp]+x.duur),planKm:Math.round(x.km),thuisKm:Math.round(x.thuisKm),km:+f.get("km")});
       bewaar("Einde route "+nl(dag)+" "+NAAM[dp]+": "+f.get("km")+" km");
     });
 }
@@ -381,14 +387,14 @@ function schermKm(){
   return `<div class="balk"><label>Maand <input type="month" id="kiesmaand" value="${maand}"></label><button data-a="csv">Exporteer naar Excel (CSV)</button></div>
   <h2>Totaal per medewerker</h2><div class="tabel"><table><tr><th>Naam</th><th>Routes</th><th>Geschatte km</th><th>Gereden km</th></tr>
   ${Object.values(per).map(p=>`<tr><td>${esc(p.naam)}</td><td>${p.n}</td><td>${p.plan}</td><td><b>${p.km}</b></td></tr>`).join("")||"<tr><td colspan=4>Nog geen afgemelde routes in deze maand.</td></tr>"}</table></div>
-  <h2>Per route</h2><div class="tabel"><table><tr><th>Datum</th><th>Route</th><th>Naam</th><th>Start</th><th>Einde (gepland)</th><th>Km (geschat)</th><th></th></tr>
-  ${l.map(x=>`<tr><td>${nl(x.dag)}</td><td>${NAAM[x.dp]}</td><td>${esc(x.naam)}</td><td>${hm(x.start)}</td><td>${hm(x.eind)} (${hm(x.planEind)})</td><td><b>${x.km}</b> (${x.planKm})</td><td><button class="r" data-a="ritweg" data-v="${x.id}">Heropen</button></td></tr>`).join("")}</table></div>`;
+  <h2>Per route</h2><div class="tabel"><table><tr><th>Datum</th><th>Route</th><th>Naam</th><th>Start</th><th>Einde (gepland)</th><th>Km (geschat)</th><th>Waarvan thuis → 1e adres</th><th></th></tr>
+  ${l.map(x=>`<tr><td>${nl(x.dag)}</td><td>${NAAM[x.dp]}</td><td>${esc(x.naam)}</td><td>${hm(x.start)}</td><td>${hm(x.eind)} (${hm(x.planEind)})</td><td><b>${x.km}</b> (${x.planKm})</td><td>${x.thuisKm??""}</td><td><button class="r" data-a="ritweg" data-v="${x.id}">Heropen</button></td></tr>`).join("")}</table></div>`;
 }
 function csv(){
   const veilig=v=>'"'+String(v).replace(/^([=+\-@])/,"'$1").replace(/"/g,'""')+'"';
   const maand=ui.dag.slice(0,7);
-  const rijen=[["Datum","Route","Naam","Start","Einde","Geschatte km","Gereden km"],
-    ...db.ritten.filter(x=>x.dag.startsWith(maand)).map(x=>[nl(x.dag),NAAM[x.dp],x.naam,hm(x.start),hm(x.eind),x.planKm,x.km])];
+  const rijen=[["Datum","Route","Naam","Start","Einde","Geschatte km","Gereden km","Thuis-1e adres (geschat)"],
+    ...db.ritten.filter(x=>x.dag.startsWith(maand)).map(x=>[nl(x.dag),NAAM[x.dp],x.naam,hm(x.start),hm(x.eind),x.planKm,x.km,x.thuisKm??""])];
   const a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob(["\ufeff"+rijen.map(r=>r.map(veilig).join(";")).join("\r\n")],{type:"text/csv"}));
   a.download="kilometers-"+maand+".csv"; a.click(); URL.revokeObjectURL(a.href);
@@ -421,17 +427,17 @@ function schermApp(){
   const actief=db.staff.filter(s=>!s.uit||s.uit>=vandaag);
   if(!actief.some(s=>s.id===ui.mw)) ui.mw=actief[0]?.id;
   const d=week(ui.dag).dagen[ui.dag];
-  const mijn=["o","a"].flatMap(dp=>d[dp].routes.filter(r=>r.mw.id===ui.mw).map(r=>({dp,x:reken(r.seq,dp)})));
+  const mijn=["o","a"].flatMap(dp=>d[dp].routes.filter(r=>r.mw.id===ui.mw).map(r=>({dp,x:reken(r.seq,dp,r.mw)})));
   const extra=db.los.filter(l=>l.dag===ui.dag&&l.dp==="x"&&l.mw===ui.mw);
   return `<div class="balk" style="justify-content:center"><label>Demo: ingelogd als <select id="kiesmw">${actief.map(s=>`<option value="${s.id}" ${s.id===ui.mw?"selected":""}>${esc(s.naam)}</option>`).join("")}</select></label></div>
   <div class="telefoon"><div class="kop"><b>Mijn route</b><br>${DAGEN[dagNr(ui.dag)]} ${nl(ui.dag)}</div><div class="in">
   <div class="balk"><button data-a="dag" data-v="-1">‹ Vorige</button><button data-a="dag" data-v="1">Volgende ›</button></div>
   ${mijn.map(m=>`<h3>${NAAM[m.dp]} · ${hm(db.start[m.dp])}–${hm(db.start[m.dp]+m.x.duur)} · ${Math.round(m.x.km)} km</h3>`+m.x.stops.map(s=>`<div class="kaart"><div class="tijd">${hm(s.begin)} – ${hm(s.eind)}</div><b>${esc(s.k.naam)}</b><br>${esc(s.k.adres)}<br>
-    <span class="tag">${s.k.code}</span>${CODES[s.k.code].n} (${s.k.duur} min)
+    <span class="tag">${regCode(s.k.code)}</span>${regNaam(s.k.code)} (${s.k.duur} min)
     ${s.k.bijz?`<div class="laat">⚠ ${esc(s.k.bijz)}</div>`:""}
     ${s.k.sleutel?(ui.open[s.k.id]?`<div>🔑 ${esc(s.k.sleutel)}</div>`:`<div><button data-a="sleutel" data-v="${s.k.id}">🔑 Toon toegang</button></div>`):""}</div>`).join("")+
     (rit(ui.dag,m.dp,ui.mw)?`<p>✔ Route klaar${ritTekst(ui.dag,m.dp,ui.mw)}</p>`:`<p><button class="p" style="width:100%" data-a="einde" data-v="${m.dp}">Einde route</button></p>`)).join("")}
-  ${extra.map(l=>`<div class="kaart"><div class="tijd">${hm(l.tijd)}</div><b>${esc(clById(l.cid)?.naam||l.naam)}</b><br>${esc(clById(l.cid)?.adres||l.adres)}<br>Losse afspraak · ${l.code} (${l.duur} min)</div>`).join("")}
+  ${extra.map(l=>`<div class="kaart"><div class="tijd">${hm(l.tijd)}</div><b>${esc(clById(l.cid)?.naam||l.naam)}</b><br>${esc(clById(l.cid)?.adres||l.adres)}<br>Losse afspraak · ${regCode(l.code)} (${l.duur} min)</div>`).join("")}
   ${!mijn.length&&!extra.length?"<p>Geen route op deze dag.</p>":""}</div></div>`;
 }
 
@@ -450,14 +456,15 @@ const dagvak=(n,gekozen)=>`<div class="rij">${DAGEN.map((d,i)=>`<label><input ty
 const codeOpt=Object.entries(CODES).map(([k,v])=>[k,k+" "+v.n]);
 
 function mwForm(id){
-  const s=mwById(id)||{naam:"",niveau:"VIG",uren:24,dienst:"beide",dagen:[0,1,2,3,4],in:vandaag};
+  const s=mwById(id)||{naam:"",niveau:"VIG",uren:24,dienst:"beide",dagen:[0,1,2,3,4],in:vandaag,thuis:{x:5,y:4}};
   form(id?"Medewerker wijzigen":"Nieuwe medewerker (in dienst)",
-    `<div class="rij">${veld("Naam","naam",s.naam,"text","required")}${keuze("Niveau","niveau",[["VIG","Verzorgende IG"],["VPK","Verpleegkundige"]],s.niveau)}</div>
+    `<div class="rij">${veld("Naam","naam",s.naam,"text","required")}${keuze("Niveau","niveau",[["VIG","Verzorgende IG"],["VPK","Verpleegkundige (optie voor later)"]],s.niveau)}</div>
      <div class="rij">${veld("Uren per week","uren",s.uren,"number","min=1 max=40 required")}${keuze("Dienst","dienst",[["beide","ochtend en avond"],["ochtend","alleen ochtend"],["avond","alleen avond"]],s.dienst)}${veld("In dienst","in",s.in,"date","required")}</div>
+     <div class="rij">${veld("Woonlocatie oost (0–10 km)","tx",s.thuis?.x??5,"number","min=0 max=10 step=0.01")}${veld("Woonlocatie noord (0–8 km)","ty",s.thuis?.y??4,"number","min=0 max=8 step=0.01")}</div>
      <div class="veld">Werkdagen${dagvak("dagen",s.dagen)}</div>`,
     f=>{
       if(!id && db.staff.filter(x=>!x.uit||x.uit>=vandaag).length>=20) return "Maximum van 20 medewerkers bereikt.";
-      const nw={naam:f.get("naam"),niveau:f.get("niveau"),uren:+f.get("uren"),dienst:f.get("dienst"),in:f.get("in"),dagen:f.getAll("dagen").map(Number)};
+      const nw={naam:f.get("naam"),niveau:f.get("niveau"),uren:+f.get("uren"),dienst:f.get("dienst"),in:f.get("in"),dagen:f.getAll("dagen").map(Number),thuis:{x:+f.get("tx"),y:+f.get("ty")}};
       if(!nw.dagen.length) return "Kies minstens één werkdag.";
       if(id) Object.assign(s,nw); else db.staff.push({id:db.nid++,uit:"",ziek:[],...nw});
       bewaar((id?"Medewerker gewijzigd: ":"In dienst: ")+nw.naam);
@@ -546,6 +553,7 @@ document.addEventListener("change",e=>{
   if(t.closest("dialog")) return;
   if(t.id==="kiesdag"&&t.value){ui.dag=t.value; teken();}
   if(t.id==="kiesmw"){ui.mw=+t.value; ui.open={}; teken();}
+  if(t.id==="kiesreg"){db.reg=t.value; bewaar("Registratie: "+(t.value==="int"?"integrale code 1031":"losse codes")); teken();}
   if(t.id==="starttijd"&&t.value){const m=min(t.value), [lo,hi]=ui.dp==="o"?[300,660]:[900,1200];
     if(m<lo||m>hi) alert("Kies een tijd tussen "+hm(lo)+" en "+hm(hi)+".");
     else { db.start[ui.dp]=m; db.hand={}; bewaar("Starttijd "+NAAM[ui.dp].toLowerCase()+"routes: "+hm(m)); }
