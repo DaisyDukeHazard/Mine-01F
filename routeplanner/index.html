@@ -154,6 +154,7 @@ db.ruil=db.ruil||[];                  // ruilverzoeken tussen collega's
 db.aanvraag=db.aanvraag||[];          // verlofaanvragen van medewerkers
 db.besch=db.besch||[];                // doorgegeven beschikbaarheid
 db.spoed=db.spoed||[];                // spoedmeldingen: overlijden, ziekte, calamiteit
+db.tel=db.tel||{B:"",C:""};           // telefoonnummers van de leiding
 db.autos=db.autos||[{id:1,kenteken:"DEMO-01",actief:true},{id:2,kenteken:"DEMO-02",actief:true},{id:3,kenteken:"DEMO-03",actief:true}];
 let cache={};
 /* Automatisch opschonen bij openen. Fiscaal: hele kalenderjaren na het jaar van de gegevens. */
@@ -545,6 +546,7 @@ function schermCl(){
 function schermMw(){
   const actief=db.staff.filter(s=>!s.uit||s.uit>=vandaag).length;
   return `<div class="balk"><button class="p" data-a="mwform" data-v="0">+ In dienst</button><span class="klein">${actief} van maximaal 20 medewerkers</span></div>
+  <div class="kaart"><h3>Telefoon leiding (voor spoed)</h3><div class="rij">${LEIDING.map(([k,n])=>`<label class="veld">${n}<input type="tel" data-tel="${k}" value="${esc(db.tel[k])}" maxlength="20"></label>`).join("")}</div></div>
   <div class="tabel"><table><tr><th>Naam</th><th>Niveau</th><th>Uren/week</th><th>Werkdagen</th><th>Dienst</th><th></th></tr>
   ${db.staff.map(s=>`<tr><td><b>${esc(s.naam)}</b>${s.achtervang?' <span class="tag">achtervang</span>':""}${s.uit?`<br><span class="laat">uit dienst ${nl(s.uit)}</span>`:""}</td><td>${s.niveau}</td><td>${s.uren}</td><td>${s.dagen.map(d=>DAGEN[d]).join(" ")}</td><td>${s.dienst}</td>
    <td><button data-a="mwform" data-v="${s.id}">Wijzig</button> <button data-a="verlof" data-v="${s.id}">Verlof</button> <button data-a="ziek" data-v="${s.id}">${s.ziek.includes(ui.dag)?"Beter":"Ziek"} ${nl(ui.dag)}</button> ${s.uit?"":`<button class="r" data-a="uit" data-v="${s.id}">Uit dienst</button>`}</td></tr>`).join("")}</table></div>`;
@@ -641,7 +643,7 @@ function ziekForm(dp){
   form("Ziek melden",
     `<p class="klein">De bezoeken die je nog niet hebt gedaan gaan naar collega's. Geef geen reden of klachten door.</p>
      ${keuze("Laatste bezoek dat je hebt afgerond","laatste",[[0,"nog geen bezoek"],...x.stops.map((st,i)=>[i+1,hm(st.begin)+" "+st.k.naam])],0)}
-     ${veld("Gereden km tot nu","km",0,"number","min=0 max=500 step=1 required")}`,
+     ${veld("Gereden km tot nu","km",0,"number","min=0 max=500 step=1 required")}${schakelVelden()}`,
     f=>{
       if(rit(dag,dp,mw.id)?.eind!=null) return "Deze route is al afgesloten.";
       const n=+f.get("laatste"), tijd=n?Math.round(x.stops[n-1].eind):db.start[dp];
@@ -654,6 +656,7 @@ function ziekForm(dp){
       const deel=reken(r0.seq.slice(0,n),dp,mw), laatste=n?r0.seq[n-1]:null;
       Object.assign(open,{eind:tijd,km:+f.get("km"),planEind:tijd,planKm:Math.round(deel.km),thuisKm:Math.round(deel.thuisKm),
         terugKm:laatste?Math.round(km(laatste,mw.thuis||BASIS)):0,werkStart:n?Math.round(db.start[dp]+rij(mw.thuis||BASIS,r0.seq[0])):tijd,ziek:true});
+      nieuweSpoed(f,mw.id,dag<vandaag?vandaag:dag,dag<vandaag?vandaag:dag);
       bewaar("Ziekmelding onderweg: "+mw.naam+" "+nl(dag)+" "+NAAM[dp]);
     });
 }
@@ -833,7 +836,7 @@ function schermHelp(){
   blok("Nieuwe cliënt",["Ga naar Cliënten en kies Intake.","Vul per zorgmoment dagdeel, zorgcode, voorkeurstijd, marge, zorgtijd en dagen in.","Noteer alleen de toegangsinformatie die nodig is.","Stopt de zorg, kies dan Einde zorg."])+
   blok("Personeel",["Ga naar Personeel en kies In dienst, Wijzig of Uit dienst.","Zet Achtervang aan voor wie alleen gaten vult.","Meld ziekte bij de gekozen datum: de routes worden opnieuw berekend."])+
   blok("Planning",["Kies datum en ochtend of avond.","Controleer rode meldingen en 'Niet ingepland'.","Verschuif bezoeken met de pijlen, of kies een andere route of medewerker.","Zorgplicht gaat voor, behalve bij een calamiteit zoals overlijden of ziekte: dan is de medewerker direct vrij en neemt een collega het over. Een bezoek vervalt nooit door een melding. Geel is let op, rood is een echt probleem dat je oplost of vastlegt. Wettelijke grenzen blijven gelden."])+
-  blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers.","Word je ziek onderweg: druk op Ziek melden en bel ook even. Wil je een dag niet werken: ruil eerst (Dienst ruilen), anders Vrij vragen.","Bij ruilen moet je collega ook akkoord geven; tot dan geldt het rooster.","Geef je dagen en uren door bij Mijn beschikbaarheid.","Is aanbellen of toegang anders: druk bij de cliënt op Aanbellen / toegang wijzigen.","Storing aan een auto van de zaak: druk op Storing auto melden en kies het kenteken. Onveilig? Bel meteen.","Past de zorgtijd niet: druk bij de cliënt op Zorgtijd past niet. De planning verandert pas als beheer dat doet."])+
+  blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers.","Bij ziekte of spoed schakel je altijd met de leiding, zelf of via iemand anders.","Word je ziek onderweg: druk op Ziek melden. Wil je een dag niet werken: ruil eerst (Dienst ruilen), anders Vrij vragen.","Bij ruilen moet je collega ook akkoord geven; tot dan geldt het rooster.","Geef je dagen en uren door bij Mijn beschikbaarheid.","Is aanbellen of toegang anders: druk bij de cliënt op Aanbellen / toegang wijzigen.","Storing aan een auto van de zaak: druk op Storing auto melden en kies het kenteken. Onveilig? Bel meteen.","Past de zorgtijd niet: druk bij de cliënt op Zorgtijd past niet. De planning verandert pas als beheer dat doet."])+
   blok("Beheer per maand",["Ga naar Logboek voor een uitdraai van alle aanpassingen per gebruiker.","Ga naar Kilometers, controleer en exporteer.","Loop de verwijderlijst na bij Privacy (AVG).","Controleer of de cao-regels nog geldig zijn."]);
 }
 function verlopen(){
@@ -1171,25 +1174,34 @@ function aanvraagBlok(){
     ${b.map(x=>`<div>Beschikbaarheid ${esc(mwById(x.mw).naam)}: nu ${beschTekst(mwById(x.mw))}, nieuw ${beschTekst(x)} <button data-a="beschok" data-v="${x.id}">Overnemen</button> <button data-a="beschnee" data-v="${x.id}">Niet overnemen</button></div>`).join("")}</div>`:"")
     +(t.length?`<div class="kaart klein"><b>Geruild:</b>${t.map(x=>`<div>${esc(ruilTekst(x))}</div>`).join("")}</div>`:"");
 }
+/* altijd schakelen met de leiding, zelf of via iemand anders */
+const LEIDING=[["B","Beheer 1"],["C","Beheer 2"]];
+const belKnoppen=()=>LEIDING.map(([k,n])=>db.tel[k]?`<a href="tel:${esc(db.tel[k].replace(/[^\d+]/g,""))}">Bel ${n}: ${esc(db.tel[k])}</a>`:`${n}: nog geen nummer ingevuld`).join("<br>");
+const schakelVelden=()=>`<div class="waarsch"><b>Schakel altijd met de leiding, zelf of laat iemand bellen.</b><br>${belKnoppen()}</div>
+  ${keuze("Wie van de leiding is gesproken?","leiding",[["","nog niemand bereikt"],...LEIDING.map(([,n])=>[n,n])],"")}
+  ${veld("Belt of meldt iemand anders namens jou? Naam (mag leeg)","namens","","text",'maxlength="60"')}`;
+const nieuweSpoed=(f,mw,van,tot)=>db.spoed.push({id:db.nid++,mw,van,tot,leiding:f.get("leiding"),namens:f.get("namens").trim(),klaar:""});
+const nietGeschakeld=id=>db.spoed.some(x=>x.mw===id&&!x.klaar&&x.tot>=vandaag);
 /* calamiteit gaat voor: direct afwezig, geen toestemming en geen reden nodig */
 function spoedForm(){
   const s=mwById(ui.mw);
   form("Spoed: ik kan niet werken",
-    `<p class="klein">Bij overlijden, ziekte of een andere calamiteit. Geen toestemming en geen reden nodig. <b>Bel ook meteen</b>: de app stuurt geen bericht.</p>
+    `<p class="klein">Bij overlijden, ziekte of een andere calamiteit. Geen toestemming en geen reden nodig. De app stuurt geen bericht.</p>
+     ${schakelVelden()}
      <div class="rij">${veld("Vanaf","van",vandaag,"date",`required min="${vandaag}"`)}${veld("t/m","tot",vandaag,"date",`required min="${vandaag}"`)}</div>`,
     f=>{
       const van=f.get("van"), tot=f.get("tot");
       if(tot<van) return "De einddatum ligt vóór de begindatum.";
       if(tot>plus(van,13)) return "Geef hier maximaal 2 weken door. Verleng daarna, of overleg met beheer.";
       for(let d=van;d<=tot;d=plus(d,1)){ if(!s.ziek.includes(d)) s.ziek.push(d); delete db.hand[d+"o"]; delete db.hand[d+"a"]; }
-      db.spoed.push({id:db.nid++,mw:s.id,van,tot,klaar:""});
+      nieuweSpoed(f,s.id,van,tot);
       bewaar("Spoedmelding: afwezig "+nl(van)+" t/m "+nl(tot));
     });
 }
 function spoedBlok(){
   return db.spoed.filter(x=>!x.klaar&&x.tot>=vandaag&&mwById(x.mw)).map(x=>{
     let open=0; for(let d=x.van;d<=x.tot;d=plus(d,1)) for(const dp of ["o","a"]) open+=week(d).dagen[d][dp].rest.length;
-    return `<div class="waarsch"><b>Spoedmelding:</b> ${esc(mwById(x.mw).naam)}, ${nl(x.van)} t/m ${nl(x.tot)}. ${open?`<b>${open} bezoeken zonder zorgverlener: regel dit nu.</b>`:"Alle bezoeken zijn verdeeld; bel de collega's die erbij komen."} <button data-a="spoedok" data-v="${x.id}">Gezien</button></div>`; }).join("");
+    return `<div class="waarsch"><b>Spoedmelding:</b> ${esc(mwById(x.mw).naam)}, ${nl(x.van)} t/m ${nl(x.tot)}. ${x.namens?"Gemeld door "+esc(x.namens)+". ":""}${x.leiding?"Volgens melding gesproken met "+esc(x.leiding)+".":"<b>Nog niemand van de leiding bereikt: bel nu.</b>"} ${open?`<b>${open} bezoeken zonder zorgverlener: regel dit nu.</b>`:"Alle bezoeken zijn verdeeld; bel de collega's die erbij komen."} <button data-a="spoedok" data-v="${x.id}">Ik heb contact gehad</button></div>`; }).join("");
 }
 /* wat de medewerker ziet: ook roosters van collega's, zonder reden van afwezigheid */
 function appRooster(){
@@ -1202,7 +1214,7 @@ function appRooster(){
 function appZelf(){
   const mijn=db.ruil.filter(t=>(t.van===ui.mw||t.naar===ui.mw)&&t.dag>=vandaag);
   const v=db.aanvraag.filter(a=>a.mw===ui.mw&&a.tot>=vandaag), b=db.besch.filter(x=>x.mw===ui.mw).at(-1);
-  return `${mijn.map(t=>`<div class="${t.status==="open"&&t.naar===ui.mw?"letop":"kaart"}">${esc(ruilTekst(t))}: <b>${t.status==="open"?(t.naar===ui.mw?"jouw akkoord gevraagd":"wacht op collega"):t.status}</b>
+  return `${nietGeschakeld(ui.mw)?`<div class="waarsch"><b>De leiding heeft het contact nog niet bevestigd.</b> Bel, of laat iemand bellen.<br>${belKnoppen()}</div>`:""}${mijn.map(t=>`<div class="${t.status==="open"&&t.naar===ui.mw?"letop":"kaart"}">${esc(ruilTekst(t))}: <b>${t.status==="open"?(t.naar===ui.mw?"jouw akkoord gevraagd":"wacht op collega"):t.status}</b>
       ${t.status!=="open"?"":t.naar===ui.mw?`<br><button class="p" data-a="ruilja" data-v="${t.id}">Akkoord</button> <button data-a="ruilnee" data-v="${t.id}">Niet akkoord</button>`:`<br><button data-a="ruilweg" data-v="${t.id}">Intrekken</button>`}</div>`).join("")}
   ${v.map(a=>`<div class="kaart">Verlof ${nl(a.van)} t/m ${nl(a.tot)}: <b>${esc(a.uitkomst||"wacht op beheer")}</b></div>`).join("")}
   ${b&&!b.klaar?'<div class="kaart">Nieuwe beschikbaarheid wacht op beheer.</div>':""}
@@ -1317,7 +1329,7 @@ const ACT={
   vrijgeven:()=>{ if(confirm("Rooster van deze 4 weken vrijgeven? Ook geruilde diensten kunnen dan verschuiven.")) roosterVast(false); },
   ruil:ruilForm,
   spoed:spoedForm,
-  spoedok:v=>{const x=db.spoed.find(x=>x.id===+v); if(!x) return; x.klaar=beheerder()+" "+vandaag; bewaar("Spoedmelding gezien: "+mwById(x.mw).naam);},
+  spoedok:v=>{const x=db.spoed.find(x=>x.id===+v); if(!x) return; x.klaar=beheerder()+" "+vandaag; bewaar("Spoedmelding, contact bevestigd door leiding: "+mwById(x.mw).naam);},
   ruilja:v=>ruilAntwoord(+v,"ja"),
   ruilnee:v=>ruilAntwoord(+v,"nee"),
   ruilweg:v=>ruilAntwoord(+v,"weg"),
@@ -1353,6 +1365,7 @@ document.addEventListener("change",e=>{
   if(t.id==="kiesdag"&&t.value){ui.dag=t.value; teken();}
   if(["logwie","logvan","logtot"].includes(t.id)){ui.log[t.id.slice(3)]=t.value; teken();}
   if(t.id==="loginzage"){ui.log.inzage=t.checked; teken();}
+  if(t.dataset.tel){db.tel[t.dataset.tel]=t.value.trim(); bewaar("Telefoonnummer leiding aangepast"); teken();}
   if(t.id==="kiesmw"){ui.mw=+t.value; ui.open={}; teken();}
   if(t.id==="kiesreg"){db.reg=t.value; bewaar("Registratie: "+(t.value==="int"?"integrale code 1031":"losse codes")); teken();}
   if(t.id==="starttijd"&&t.value){const m=min(t.value), [lo,hi]=ui.dp==="o"?[300,660]:[900,1200];
