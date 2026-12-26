@@ -244,7 +244,8 @@ function verbeter(routes,dp){
   }
 }
 /* ziek = hele dag (beheer) of vanaf het dagdeel van een ziekmelding onderweg */
-const isZiek=(s,dag,dp)=>s.ziek.includes(dag)||db.uitval.some(u=>u.mw===s.id&&u.dag===dag&&(u.dp==="o"||dp==="a"));
+const opVerlof=(s,dag)=>(s.verlof||[]).some(v=>dag>=v.van&&dag<=v.tot);
+const isZiek=(s,dag,dp)=>opVerlof(s,dag)||s.ziek.includes(dag)||db.uitval.some(u=>u.mw===s.id&&u.dag===dag&&(u.dp==="o"||dp==="a"));
 function beschikbaar(dag,dp){ return ingeroosterd(dag,dp).filter(s=>!isZiek(s,dag,dp)); }
 function ingeroosterd(dag,dp){
   const d=dagNr(dag), dienst=dp==="o"?"ochtend":"avond";
@@ -256,7 +257,8 @@ const inzetbaar=(dag,dp)=>db.staff.filter(s=>s.in<=dag && (!s.uit||dag<=s.uit) &
 const buitenRooster=(s,dag,dp)=>!ingeroosterd(dag,dp).includes(s);
 const contract=(s,ma)=>s.in>plus(ma,6)||(s.uit&&s.uit<ma)?0:s.uren;
 /* uren die meetellen zonder route: vaste overige uren en ziekte */
-const vasteUren=(s,ma)=>contract(s,ma)?(s.overig||0)+db.uitval.filter(u=>u.mw===s.id&&u.dag>=ma&&u.dag<=plus(ma,6)).reduce((n,u)=>n+u.gemist/60,0)+s.ziek.filter(d=>d>=ma&&d<=plus(ma,6)&&s.dagen.includes(dagNr(d))).length*s.uren/s.dagen.length:0;
+const verlofUren=(s,ma)=>[0,1,2,3,4,5,6].map(i=>plus(ma,i)).filter(d=>opVerlof(s,d)&&s.dagen.includes(dagNr(d))&&!s.ziek.includes(d)).length*s.uren/s.dagen.length;
+const vasteUren=(s,ma)=>contract(s,ma)?verlofUren(s,ma)+(s.overig||0)+db.uitval.filter(u=>u.mw===s.id&&u.dag>=ma&&u.dag<=plus(ma,6)).reduce((n,u)=>n+u.gemist/60,0)+s.ziek.filter(d=>d>=ma&&d<=plus(ma,6)&&s.dagen.includes(dagNr(d))).length*s.uren/s.dagen.length:0;
 function klasse(s,u){                       // 0 binnen marge, 1 tot nood-marge, 2 achtervang, 3 daarboven
   if(s.achtervang) return 2;
   const straks=u+4.5;
@@ -398,16 +400,19 @@ const meldHtml=l=>l.map(m=>`<div class="${m.soort==="Let op"?"letop":"waarsch"}"
 
 /* ---------- schermen ---------- */
 const ui={rol:"B",tab:"plan",dag:volgendeMaandag,dp:"o",mw:1,open:{}};
-const TABS={plan:"Planning",cl:"Cliënten",mw:"Personeel",week:"Weekoverzicht",km:"Kilometers",ort:"ORT-uren",cao:"Cao-regels",io:"Import / export",help:"Handleiding",av:"Privacy (AVG)"};
+const TABS={plan:"Planning",cl:"Cliënten",mw:"Personeel",week:"Weekoverzicht",rooster:"Rooster 4 weken",km:"Kilometers",ort:"ORT-uren",cao:"Cao-regels",io:"Import / export",help:"Handleiding",av:"Privacy (AVG)"};
 function teken(){
   $("#titel").textContent="Routeplanner wijkverpleging"+(ORG?" – "+ORG:"");
   $("#rolB").className=ui.rol==="B"?"aan":""; $("#rolC").className=ui.rol==="C"?"aan":""; $("#rolM").className=ui.rol==="M"?"aan":"";
   $("#nav").hidden=ui.rol==="M";
   $("#nav").innerHTML=Object.entries(TABS).map(([k,v])=>`<button data-a="tab" data-v="${k}" class="${ui.tab===k?"aan":""}">${v}</button>`).join("");
-  $("#main").innerHTML= ui.rol==="M"?schermApp():{plan:schermPlan,cl:schermCl,mw:schermMw,week:schermWeek,km:schermKm,ort:schermOrt,cao:schermCao,io:schermIo,help:schermHelp,av:schermAvg}[ui.tab]();
+  $("#main").innerHTML= ui.rol==="M"?schermApp():{plan:schermPlan,cl:schermCl,mw:schermMw,week:schermWeek,rooster:schermRooster,km:schermKm,ort:schermOrt,cao:schermCao,io:schermIo,help:schermHelp,av:schermAvg}[ui.tab]();
 }
 function kaartSvg(routes){
-  const P=p=>(p.x*60).toFixed(0)+","+((8-p.y)*55).toFixed(0);
+  const pt=[{x:0,y:0},{x:10,y:8},...routes.flatMap(r=>[r.mw.thuis||BASIS,...r.seq])];
+  const x0=Math.min(...pt.map(p=>p.x)), y1=Math.max(...pt.map(p=>p.y));
+  const f=Math.min(600/(Math.max(...pt.map(p=>p.x))-x0), 440/(y1-Math.min(...pt.map(p=>p.y))));   // zelfde schaal in beide richtingen
+  const P=p=>((p.x-x0)*f).toFixed(0)+","+((y1-p.y)*f).toFixed(0);
   return `<svg viewBox="0 0 600 440" role="img" aria-label="Schematische kaart met routes">
   ${routes.map((r,i)=>`<polyline fill="none" stroke="${KLEUR[i%8]}" stroke-width="2.5" points="${[r.mw.thuis||BASIS,...r.seq].map(P).join(" ")}"/>`+
     r.seq.map(k=>{const [x,y]=P(k).split(",");return `<circle cx="${x}" cy="${y}" r="5" fill="${KLEUR[i%8]}"><title>${esc(k.naam)}</title></circle>`}).join("")).join("")}
@@ -449,7 +454,7 @@ function routeKaart(r,i,x,p){
   <div class="klein">${hm(db.start[ui.dp])}–${hm(db.start[ui.dp]+x.duur)} · ${(x.duur/60).toFixed(1).replace(".",",")} uur · ${Math.round(x.km)} km met de auto${kort}${ritTekst(ui.dag,ui.dp,r.mw.id)}</div>
   ${meldHtml(meldingen(ui.dag,r.mw.id))}
   ${x.stops.map((s,j)=>`<div class="stop"><span class="tijd">${hm(s.begin)}</span><div style="flex:1">
-    <b>${esc(s.k.naam)}</b>${controleTag(s.k.cid)}${s.k.los?' <span class="tag">los</span>':""}${overgenomen(ui.dag,s.k.id)&&!r.dicht?' <span class="tag">overgenomen</span>':""}<br>
+    <b>${esc(s.k.naam)}</b>${controleTag(s.k.cid)}${losTag(s.k)}${s.k.los?' <span class="tag">los</span>':""}${overgenomen(ui.dag,s.k.id)&&!r.dicht?' <span class="tag">overgenomen</span>':""}<br>
     <span class="klein">${regCode(s.k.code)} ${regNaam(s.k.code)} · ${s.k.duur} min · voorkeur ${hm(s.k.tijd)} ±${s.k.marge}</span>
     ${s.teLaat>0?`<div class="laat">${Math.round(s.teLaat)} min later dan gewenst</div>`:""}
     <div class="mini" ${r.dicht?"hidden":""}><button data-a="schuif" data-v="${i},${j},-1" aria-label="Eerder">↑</button> <button data-a="schuif" data-v="${i},${j},1" aria-label="Later">↓</button>
@@ -475,8 +480,34 @@ function schermMw(){
   return `<div class="balk"><button class="p" data-a="mwform" data-v="0">+ In dienst</button><span class="klein">${actief} van maximaal 20 medewerkers</span></div>
   <div class="tabel"><table><tr><th>Naam</th><th>Niveau</th><th>Uren/week</th><th>Werkdagen</th><th>Dienst</th><th></th></tr>
   ${db.staff.map(s=>`<tr><td><b>${esc(s.naam)}</b>${s.achtervang?' <span class="tag">achtervang</span>':""}${s.uit?`<br><span class="laat">uit dienst ${nl(s.uit)}</span>`:""}</td><td>${s.niveau}</td><td>${s.uren}</td><td>${s.dagen.map(d=>DAGEN[d]).join(" ")}</td><td>${s.dienst}</td>
-   <td><button data-a="mwform" data-v="${s.id}">Wijzig</button> <button data-a="ziek" data-v="${s.id}">${s.ziek.includes(ui.dag)?"Beter":"Ziek"} ${nl(ui.dag)}</button> ${s.uit?"":`<button class="r" data-a="uit" data-v="${s.id}">Uit dienst</button>`}</td></tr>`).join("")}</table></div>`;
+   <td><button data-a="mwform" data-v="${s.id}">Wijzig</button> <button data-a="verlof" data-v="${s.id}">Verlof</button> <button data-a="ziek" data-v="${s.id}">${s.ziek.includes(ui.dag)?"Beter":"Ziek"} ${nl(ui.dag)}</button> ${s.uit?"":`<button class="r" data-a="uit" data-v="${s.id}">Uit dienst</button>`}</td></tr>`).join("")}</table></div>`;
 }
+function verlofForm(id){
+  const s=mwById(id), lijst=(s.verlof||[]).map((v,i)=>`<li>${nl(v.van)} t/m ${nl(v.tot)} <label><input type="checkbox" name="weg" value="${i}"> verwijderen</label></li>`).join("");
+  form("Verlof: "+esc(s.naam), `${lijst?"<ul>"+lijst+"</ul>":"<p class='klein'>Nog geen verlof.</p>"}
+    <div class="rij">${veld("Vrij van","van","","date")}${veld("t/m","tot","","date")}</div>`,
+    f=>{
+      const van=f.get("van"), tot=f.get("tot")||van, weg=f.getAll("weg").map(Number);
+      if(tot<van) return "De einddatum ligt vóór de begindatum.";
+      s.verlof=(s.verlof||[]).filter((_,i)=>!weg.includes(i));
+      if(van) s.verlof.push({van,tot});
+      db.hand={}; bewaar("Verlof aangepast: "+s.naam);
+    });
+}
+/* ---------- rooster 4 weken vooruit ---------- */
+function roosterRegels(){
+  const start=plus(ui.dag,-dagNr(ui.dag)), dagen=Array.from({length:28},(_,i)=>plus(start,i));
+  const cel=(s,d)=>opVerlof(s,d)?"verlof":s.ziek.includes(d)?"ziek":["o","a"].filter(dp=>week(plus(d,-dagNr(d))).dagen[d][dp].routes.some(r=>r.mw.id===s.id)).map(dp=>dp==="o"?"O":"A").join("+");
+  return {dagen, rijen:db.staff.filter(s=>!s.uit||s.uit>=start).map(s=>({naam:s.naam,cellen:dagen.map(d=>cel(s,d))}))};
+}
+function schermRooster(){
+  const {dagen,rijen}=roosterRegels();
+  return `<div class="balk"><button data-a="weken" data-v="-28">‹ 4 weken terug</button><button data-a="weken" data-v="28">4 weken verder ›</button><button data-a="roostercsv">Exporteer rooster (CSV)</button></div>
+  ${[0,7,14,21].map(a=>`<h2>Week van ${nl(dagen[a])}</h2><div class="tabel"><table><tr><th>Naam</th>${dagen.slice(a,a+7).map((d,i)=>`<th>${DAGEN[i]} ${nl(d).slice(0,5)}</th>`).join("")}</tr>
+  ${rijen.map(r=>`<tr><td>${esc(r.naam)}</td>${r.cellen.slice(a,a+7).map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")}</table></div>`).join("")}
+  <p class="klein">O = ochtendroute, A = avondroute. Dit is een voorlopig rooster: het schuift mee als cliënten, verlof of ziekte veranderen.</p>`;
+}
+const roosterCsv=()=>{const {dagen,rijen}=roosterRegels(); download("rooster-"+dagen[0]+".csv",[["Naam",...dagen.map(nl)],...rijen.map(r=>[r.naam,...r.cellen])]);};
 function schermWeek(){
   const w=week(ui.dag), ma=plus(ui.dag,-dagNr(ui.dag));
   let gat=0; const rijen=DAGEN.map((n,i)=>{const d=plus(ma,i), {o,a}=w.dagen[d]; gat+=o.rest.length+a.rest.length;
@@ -778,7 +809,7 @@ function schermApp(){
   <div class="balk"><button data-a="dag" data-v="-1">‹ Vorige</button><button data-a="dag" data-v="1">Volgende ›</button></div>
   ${mijn.length||extra.length?meldHtml(meldingen(ui.dag,ui.mw)):""}
   ${mijn.map(m=>`<h3>${NAAM[m.dp]} · ${hm(db.start[m.dp])}–${hm(db.start[m.dp]+m.x.duur)} · ${Math.round(m.x.km)} km</h3>`+m.x.stops.map(s=>`<div class="kaart"><div class="tijd">${hm(s.begin)} – ${hm(s.eind)}${overgenomen(ui.dag,s.k.id)?' <span class="tag">overgenomen</span>':""}</div><b>${esc(s.k.naam)}</b><br>${esc(s.k.adres)}<br>
-    <span class="tag">${regCode(s.k.code)}</span>${regNaam(s.k.code)} (${s.k.duur} min)${nogControle(s.k.cid)&&!s.k.los?`<div class="waarsch">Zorg nog niet gecontroleerd. ${nogControle(s.k.cid).oud?"Eerder: "+esc(nogControle(s.k.cid).oud.join("; ")):"Nieuwe cliënt"}. Twijfel je? Bel eerst.</div>`:""}
+    <span class="tag">${regCode(s.k.code)}</span>${regNaam(s.k.code)} (${s.k.duur} min)${losTag(s.k)}${nogControle(s.k.cid)&&!s.k.los?`<div class="waarsch">Zorg nog niet gecontroleerd. ${nogControle(s.k.cid).oud?"Eerder: "+esc(nogControle(s.k.cid).oud.join("; ")):"Nieuwe cliënt"}. Twijfel je? Bel eerst.</div>`:""}
     ${s.k.bijz?`<div class="laat">⚠ ${esc(s.k.bijz)}</div>`:""}
     ${s.k.sleutel?(ui.open[s.k.id]?`<div>🔑 ${esc(s.k.sleutel)}</div>`:`<div><button data-a="sleutel" data-v="${s.k.id}">🔑 Toon toegang</button></div>`):""}
     <div>${gemeld(s.k)?"✔ Signaal zorgtijd gegeven":`<button data-a="tijdsig" data-v="${s.k.id}">⏱ Zorgtijd past niet</button>`}</div></div>`).join("")+
@@ -792,6 +823,7 @@ function form(titel,html,opslaan){
   const d=$("#dlg");
   d.innerHTML=`<form><h2>${titel}</h2>${html}<p class="laat" id="fout"></p><div class="rij"><button class="p">Opslaan</button><button type="button" id="stop">Annuleren</button></div></form>`;
   d.querySelector("#stop").onclick=()=>d.close();
+  const z=d.querySelector("[data-zoek]"); if(z) z.onclick=zoekAdres;
   d.querySelector("form").onsubmit=e=>{e.preventDefault(); const fout=opslaan(new FormData(e.target));
     if(fout) d.querySelector("#fout").textContent=fout; else { d.close(); teken(); }};
   d.showModal();
@@ -829,10 +861,12 @@ function momentVelden(i,m){
 const zorgTekst=c=>[...c.momenten.map(m=>`${NAAM[m.dp]} ${hm(m.tijd)}, ${regCode(m.code)} ${regNaam(m.code)}, ${m.duur} min, ${m.dagen.length===7?"dagelijks":m.dagen.map(d=>DAGEN[d]).join(" ")}`),
   ...(c.bijz?["Bijzonderheden: "+c.bijz]:[])];
 const nogControle=cid=>clById(cid)?.controle;
+const losTag=k=>k.los&&db.los.find(l=>"L"+l.id===k.id)?.controle?' <span class="tag laat">zorg nog niet gecontroleerd</span>':"";
 const controleTag=cid=>nogControle(cid)?' <span class="tag laat">zorg nog niet gecontroleerd</span>':"";
 function controleBlok(){
-  const l=db.clients.filter(c=>c.controle);
-  return l.length?`<div class="waarsch"><b>Vier ogen:</b> ${l.length} cliënt(en) met zorg die nog niet door een tweede persoon is gecontroleerd: ${l.map(c=>`${esc(c.naam)} <button data-a="controle" data-v="${c.id}">Controleer</button>`).join(" ")}</div>`:"";
+  const l=db.clients.filter(c=>c.controle), los=db.los.filter(x=>x.controle);
+  const losHtml=los.length?`<div class="waarsch"><b>Vier ogen, losse afspraken:</b> ${los.map(x=>`<div>${esc(clById(x.cid)?.naam||x.naam)}, ${nl(x.dag)} ${hm(x.tijd)}, ${regCode(x.code)} ${regNaam(x.code)}, ${x.duur} min (ingevoerd door ${x.controle}) <button data-a="loscontrole" data-v="${x.id}">Akkoord</button></div>`).join("")}</div>`:"";
+  return losHtml+(l.length?`<div class="waarsch"><b>Vier ogen:</b> ${l.length} cliënt(en) met zorg die nog niet door een tweede persoon is gecontroleerd: ${l.map(c=>`${esc(c.naam)} <button data-a="controle" data-v="${c.id}">Controleer</button>`).join(" ")}</div>`:"");
 }
 function controleForm(id){
   const c=clById(id); if(!c||!c.controle) return;
@@ -873,12 +907,36 @@ function tijdBlok(){
   return `<div class="waarsch"><b>Zorgtijd past niet (${l.length})</b>${l.map(t=>`<div>${esc(t.naam)}: gepland ${t.gepland} min, nodig ${t.werkelijk} min. ${esc(t.reden)} (${esc(t.door)}, ${nl(t.dag)})${aantal(t.cid)>=3?' <b>Al 3 keer of vaker: bespreek met de wijkverpleegkundige.</b>':""}
     ${t.cid?`<button data-a="clform" data-v="${t.cid}">Pas zorg aan</button>`:""} <button data-a="tijdklaar" data-v="${t.id}">Afgehandeld</button></div>`).join("")}</div>`;
 }
+/* ---------- adres ophalen bij PDOK (overheid); alleen postcode en huisnummer gaan mee ---------- */
+const PDOK="https://api.pdok.nl/bzk/locatieserver/search/v3_1/free";
+function naarKm(lat,lon){                       // eerste echte adres wordt midden op de kaart
+  const kx=111.32*Math.cos(lat*Math.PI/180), ky=111.2;
+  db.oorsprong=db.oorsprong||{lat:lat-BASIS.y/ky, lon:lon-BASIS.x/kx, kx};
+  const o=db.oorsprong;
+  return {x:Math.round((lon-o.lon)*o.kx*100)/100, y:Math.round((lat-o.lat)*ky*100)/100};
+}
+async function zoekAdres(){
+  const d=$("#dlg"), uit=d.querySelector("#adresuit"), v=n=>d.querySelector(`[name=${n}]`);
+  const pc=v("pc").value.replace(/\s/g,"").toUpperCase(), nr=v("hnr").value.trim(), tv=v("htv").value.trim().toUpperCase();
+  if(!/^[1-9]\d{3}[A-Z]{2}$/.test(pc)||!/^\d+$/.test(nr)) { uit.textContent="Vul een postcode (1234AB) en huisnummer in."; return; }
+  uit.textContent="Zoeken…";
+  try{
+    const j=await (await fetch(PDOK+"?q="+encodeURIComponent(`postcode:${pc} and huisnummer:${nr}`)+"&fq=type:adres&rows=50")).json();
+    const gevonden=j.response.docs.filter(a=>((a.huisletter||"")+(a.huisnummertoevoeging||"")).toUpperCase()===tv);
+    if(gevonden.length!==1){ uit.textContent=j.response.docs.length?"Controleer de toevoeging. Bekend: "+j.response.docs.map(a=>a.weergavenaam).join("; "):"Geen adres gevonden."; return; }
+    const a=gevonden[0], [lon,lat]=a.centroide_ll.match(/[\d.]+/g).map(Number), pos=naarKm(lat,lon);
+    v("adres").value=`${a.straatnaam} ${nr}${tv}, ${pc} ${a.woonplaatsnaam}`; v("x").value=pos.x; v("y").value=pos.y;
+    uit.textContent="Gevonden: "+v("adres").value+". Klopt dit?";
+  }catch(e){ uit.textContent="Opzoeken lukt niet (geen verbinding). Vul het adres zelf in."; }
+}
 function clForm(id){
   const c=clById(id)||{naam:"",adres:"",x:5,y:4,sleutel:"",bijz:"",vast:0,momenten:[{dp:"o",code:"1000",duur:20,tijd:480,marge:30,dagen:[0,1,2,3,4,5,6]}]};
   const n=Math.max(c.momenten.length+1,3);
   form(id?"Cliënt wijzigen":"Intake nieuwe cliënt",
     `<div class="rij">${veld("Naam","naam",c.naam,"text","required")}${veld("Adres","adres",c.adres,"text","required")}</div>
-     <div class="rij">${veld("Kaartpositie oost (0–10 km)","x",c.x,"number","min=0 max=10 step=0.01")}${veld("Kaartpositie noord (0–8 km)","y",c.y,"number","min=0 max=8 step=0.01")}</div>
+     <div class="rij">${veld("Postcode","pc")}${veld("Huisnummer","hnr")}${veld("Toevoeging","htv")}<button type="button" data-zoek>Zoek adres</button></div>
+     <p class="klein" id="adresuit">Zoeken vult adres en ligging automatisch in.</p>
+     <div class="rij">${veld("Ligging oost, km","x",c.x,"number","step=0.01")}${veld("Ligging noord, km","y",c.y,"number","step=0.01")}</div>
      <div class="rij">${keuze("Bekostiging","fin",Object.entries(FIN),c.fin||"gec")}${keuze("Vaste medewerker","vast",[[0,"geen voorkeur"],...db.staff.filter(s=>!s.uit).map(s=>[s.id,s.naam])],c.vast)}</div>
      ${veld("Sleutel / toegang (alleen wat nodig is)","sleutel",c.sleutel)}${veld("Bijzonderheden voor de route","bijz",c.bijz)}
      ${Array.from({length:n},(_,i)=>momentVelden(i,c.momenten[i])).join("")}
@@ -910,7 +968,7 @@ function losForm(){
       if(!cid && !f.get("naam")) return "Kies een cliënt of vul een naam in.";
       if(mw && CODES[code].vpk && mwById(mw).niveau!=="VPK") return "Deze zorgcode vraagt een verpleegkundige.";
       const dp=["o","a"].find(d=>tijd>=db.start[d]&&tijd<db.start[d]+300)||"x";
-      db.los.push({id:db.nid++,cid,naam:f.get("naam"),adres:f.get("adres"),x:5,y:4,dag:f.get("dag"),dp,tijd,duur:+f.get("duur"),code,mw});
+      db.los.push({id:db.nid++,cid,naam:f.get("naam"),adres:f.get("adres"),x:5,y:4,dag:f.get("dag"),dp,tijd,duur:+f.get("duur"),code,mw,controle:beheerder()});
       delete db.hand[f.get("dag")+dp]; ui.dag=f.get("dag"); if(dp!=="x") ui.dp=dp;
       bewaar("Losse afspraak op "+nl(ui.dag)+" "+hm(tijd));
     });
@@ -936,6 +994,12 @@ const ACT={
   los:losForm,
   losweg:v=>{db.los=db.los.filter(l=>l.id!==+v); bewaar("Losse afspraak verwijderd");},
   clform:v=>clForm(+v),
+  verlof:v=>verlofForm(+v),
+  loscontrole:v=>{const x=db.los.find(l=>l.id===+v); if(!x) return;
+    if(x.controle===beheerder()) return alert("De andere beheerder moet controleren.");
+    delete x.controle; bewaar("Losse afspraak gecontroleerd door "+beheerder());},
+  weken:v=>{ui.dag=plus(ui.dag,+v)},
+  roostercsv:roosterCsv,
   controle:v=>controleForm(+v),
   tijdsig:v=>tijdForm(v),
   tijdklaar:v=>{const t=db.tijdsig.find(t=>t.id===+v); if(!t) return; t.klaar=beheerder()+" "+vandaag; bewaar("Signaal zorgtijd afgehandeld: "+t.naam);},
