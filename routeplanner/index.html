@@ -449,7 +449,7 @@ function handmatig(actie){
 function schermCl(){
   return `<div class="balk"><button class="p" data-a="clform" data-v="0">+ Intake nieuwe cliënt</button></div>
   <div class="tabel"><table><tr><th>Cliënt</th><th>Zorgmomenten</th><th>Toegang / bijzonderheden</th><th></th></tr>
-  ${db.clients.map(c=>`<tr><td><b>${esc(c.naam)}</b><br><span class="klein">${esc(c.adres)}${c.einde?"<br><span class='laat'>Einde zorg "+nl(c.einde)+"</span>":""}</span></td>
+  ${db.clients.map(c=>`<tr><td><b>${esc(c.naam)}</b><br><span class="tag">${FIN[c.fin||"gec"]}</span><br><span class="klein">${esc(c.adres)}${c.einde?"<br><span class='laat'>Einde zorg "+nl(c.einde)+"</span>":""}</span></td>
    <td>${c.momenten.map(m=>`<span class="tag">${NAAM[m.dp]} ${hm(m.tijd)} · ${regCode(m.code)} · ${m.duur} min · ${m.dagen.length===7?"dagelijks":m.dagen.map(d=>DAGEN[d]).join(" ")}</span>`).join(" ")}</td>
    <td class="klein">${c.sleutel?"🔑 sleutelinfo aanwezig<br>":""}${esc(c.bijz)}</td>
    <td><button data-a="clform" data-v="${c.id}">Wijzig</button> ${c.einde?"":`<button class="r" data-a="cleinde" data-v="${c.id}">Einde zorg</button>`}</td></tr>`).join("")}</table></div>`;
@@ -622,6 +622,7 @@ function ortCsv(){
   download("ort-"+maand+"-"+(bron==="af"?"afgemeld":"planning")+".csv",[["Naam","Datum","Van","Tot","ORT %","Uren"],
     ...ortRegels(maand,bron).map(x=>[x.naam,nl(x.dag),hm(x.van),x.tot===1440?"24:00":hm(x.tot),x.pct,uren2(x.tot-x.van)])]);
 }
+const FIN={gec:"Verzekerd, gecontracteerd",niet:"Verzekerd, niet gecontracteerd",pgb:"Persoonsgebonden budget",part:"Particulier"};
 const CAOVELD=[["maxCao","Max. uren per dag (cao)"],["maxWet","Max. uren per dienst (wet)"],["maxWeek","Max. uren per week (wet)"],["rust","Rust tussen diensten, uren"],["rustKort","Ingekorte rust, uren"],["weekrust","Wekelijkse rust, uren"],["pauzeNa","Pauze nodig na uren"],["dg1","Werkdagen bij t/m 15 uur"],["dg2","Werkdagen bij 16 t/m 24 uur"],["dg3","Werkdagen boven 24 uur"],["km1","Eigen auto: euro per km, eerste deel"],["kmGrens","Eerste deel: tot km per dag"],["km2","Eigen auto: euro per km daarboven"],["marge","Uren: normale marge, %"],["margeMax","Uren: marge bij nood, %"]];
 function schermCao(){
   const c=db.cao, v=(k,l,t)=>`<label class="veld">${l}<input data-cao="${k}" type="${t}" value="${esc(c[k])}" ${t==="number"?'step="0.01" min="0"':""}></label>`;
@@ -804,7 +805,7 @@ function clForm(id){
   form(id?"Cliënt wijzigen":"Intake nieuwe cliënt",
     `<div class="rij">${veld("Naam","naam",c.naam,"text","required")}${veld("Adres","adres",c.adres,"text","required")}</div>
      <div class="rij">${veld("Kaartpositie oost (0–10 km)","x",c.x,"number","min=0 max=10 step=0.01")}${veld("Kaartpositie noord (0–8 km)","y",c.y,"number","min=0 max=8 step=0.01")}</div>
-     <div class="rij">${keuze("Vaste medewerker","vast",[[0,"geen voorkeur"],...db.staff.filter(s=>!s.uit).map(s=>[s.id,s.naam])],c.vast)}</div>
+     <div class="rij">${keuze("Bekostiging","fin",Object.entries(FIN),c.fin||"gec")}${keuze("Vaste medewerker","vast",[[0,"geen voorkeur"],...db.staff.filter(s=>!s.uit).map(s=>[s.id,s.naam])],c.vast)}</div>
      ${veld("Sleutel / toegang (alleen wat nodig is)","sleutel",c.sleutel)}${veld("Bijzonderheden voor de route","bijz",c.bijz)}
      ${Array.from({length:n},(_,i)=>momentVelden(i,c.momenten[i])).join("")}`,
     f=>{
@@ -816,7 +817,7 @@ function clForm(id){
         mom.push(m);
       }
       if(!mom.length) return "Leg minstens één zorgmoment vast.";
-      const nw={naam:f.get("naam"),adres:f.get("adres"),x:+f.get("x"),y:+f.get("y"),vast:+f.get("vast"),sleutel:f.get("sleutel"),bijz:f.get("bijz"),momenten:mom};
+      const nw={fin:f.get("fin"),naam:f.get("naam"),adres:f.get("adres"),x:+f.get("x"),y:+f.get("y"),vast:+f.get("vast"),sleutel:f.get("sleutel"),bijz:f.get("bijz"),momenten:mom};
       if(id){ Object.assign(c,nw); db.hand={}; } else db.clients.push({id:db.nid++,einde:"",...nw});
       bewaar((id?"Cliënt gewijzigd: ":"Intake: ")+nw.naam);
     });
