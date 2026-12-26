@@ -686,8 +686,9 @@ function toegangsRisico(){
   const l=db.clients.filter(c=>!c.einde&&!reserve(c));
   return l.length?`<div class="waarsch"><b>Geen toegang geregeld als de cliënt niet opendoet (${l.length}):</b> ${l.map(c=>esc(c.naam)).join(", ")}. Beslis of de zorg zo kan starten of doorgaan.</div>`:"";
 }
+const WEIGERT="Cliënt wil nu geen zorg (gesproken, begrijpt het)";
 function buitenBlok(){
-  return db.buiten.filter(x=>!x.klaar).map(x=>`<div class="waarsch"><b>Niet naar binnen:</b> ${esc(x.naam)}, gemeld door ${esc(x.door)} op ${nl(x.dag)} ${esc(x.tijd)}. ${esc(x.stand)}. <button data-a="buitenok" data-v="${x.id}">Opgelost</button></div>`).join("");
+  return db.buiten.filter(x=>!x.klaar).map(x=>`<div class="${x.stand===WEIGERT?"letop":"waarsch"}"><b>${x.stand===WEIGERT?"Zorg geweigerd":"Niet naar binnen"}:</b> ${esc(x.naam)}, gemeld door ${esc(x.door)} op ${nl(x.dag)} ${esc(x.tijd)}. ${esc(x.stand)}. <button data-a="buitenok" data-v="${x.id}">${x.stand===WEIGERT?"Opgevolgd":"Opgelost"}</button></div>`).join("");
 }
 function buitenForm(cid){
   const c=clById(cid); if(!c) return;
@@ -696,8 +697,9 @@ function buitenForm(cid){
     `<div class="waarsch"><b>Hoor je kermen, roepen of vrees je het ergste? Bel direct 112 en blijf.</b> ${telLink("112","Bel 112")}<br>Praat door de deur of brievenbus om gerust te stellen.</div>
      ${c.cp?.tel?`<p><b>Eerst familie / contactpersoon${c.toegang==="familie"?" (heeft een sleutel)":""}:</b></p>${cpVan(c.cp)}`:""}
      ${c.sleutel?`<div>🔑 ${esc(c.sleutel)}</div>`:""}${eigenTel(c)}${houderVan(c.houder)}${haVan(c.ha)}<p>${belKnoppen()}</p>
-     ${keuze("Stand van zaken","stand",["Nog niet binnen","112 gebeld","Binnen gekomen"].map(x=>[x,x]),"Nog niet binnen")}
-     <p class="klein">Ga niet weg voordat de leiding of 112 het overneemt.</p>`,
+     ${keuze("Stand van zaken","stand",["Nog niet binnen","112 gebeld","Binnen gekomen",WEIGERT].map(x=>[x,x]),"Nog niet binnen")}
+     <p class="klein"><b>Wil de cliënt zelf geen zorg?</b> Dat mag, als je de cliënt hebt gesproken en die begrijpt wat dat betekent. Geen reactie of twijfel (bijv. verward)? Dat is geen weigeren.</p>
+     <p class="klein">Ga bij nood of twijfel niet weg voordat de leiding of 112 het overneemt.</p>`,
     f=>{
       db.buiten=db.buiten.filter(x=>x.klaar||x.cid!==c.id);
       db.buiten.push({id:db.nid++,cid:c.id,naam:c.naam,door:mwById(ui.mw).naam,dag:vandaag,tijd:new Date().toLocaleTimeString("nl-NL",{hour:"2-digit",minute:"2-digit"}),stand:f.get("stand"),klaar:""});
@@ -879,7 +881,7 @@ function schermHelp(){
   blok("Nieuwe cliënt",["Ga naar Cliënten en kies Intake.","Vul per zorgmoment dagdeel, zorgcode, voorkeurstijd, marge, zorgtijd en dagen in.","Noteer alleen de toegangsinformatie die nodig is.","Stopt de zorg, kies dan Einde zorg."])+
   blok("Personeel",["Ga naar Personeel en kies In dienst, Wijzig of Uit dienst.","Zet Achtervang aan voor wie alleen gaten vult.","Meld ziekte bij de gekozen datum: de routes worden opnieuw berekend."])+
   blok("Planning",["Kies datum en ochtend of avond.","Controleer rode meldingen en 'Niet ingepland'.","Verschuif bezoeken met de pijlen, of kies een andere route of medewerker.","Zorgplicht gaat voor, behalve bij een calamiteit zoals overlijden of ziekte: dan is de medewerker direct vrij en neemt een collega het over. Een bezoek vervalt nooit door een melding. Geel is let op, rood is een echt probleem dat je oplost of vastlegt. Wettelijke grenzen blijven gelden."])+
-  blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers.","Kom je niet binnen: druk bij de cliënt op Ik kan niet naar binnen. Bij twijfel 112 en blijf.","Bij ziekte of spoed schakel je altijd met de leiding, zelf of via iemand anders.","Word je ziek onderweg: druk op Ziek melden. Wil je een dag niet werken: ruil eerst (Dienst ruilen), anders Vrij vragen.","Bij ruilen moet je collega ook akkoord geven; tot dan geldt het rooster.","Geef je dagen en uren door bij Mijn beschikbaarheid.","Is aanbellen of toegang anders: druk bij de cliënt op Aanbellen / toegang wijzigen.","Storing aan een auto van de zaak: druk op Storing auto melden en kies het kenteken. Onveilig? Bel meteen.","Past de zorgtijd niet: druk bij de cliënt op Zorgtijd past niet. De planning verandert pas als beheer dat doet."])+
+  blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers.","Kom je niet binnen of wil de cliënt geen zorg: druk bij de cliënt op Niet binnen / geen zorg gewenst. Bij gevaar 112 en blijf.","Bij ziekte of spoed schakel je altijd met de leiding, zelf of via iemand anders.","Word je ziek onderweg: druk op Ziek melden. Wil je een dag niet werken: ruil eerst (Dienst ruilen), anders Vrij vragen.","Bij ruilen moet je collega ook akkoord geven; tot dan geldt het rooster.","Geef je dagen en uren door bij Mijn beschikbaarheid.","Is aanbellen of toegang anders: druk bij de cliënt op Aanbellen / toegang wijzigen.","Storing aan een auto van de zaak: druk op Storing auto melden en kies het kenteken. Onveilig? Bel meteen.","Past de zorgtijd niet: druk bij de cliënt op Zorgtijd past niet. De planning verandert pas als beheer dat doet."])+
   blok("Beheer per maand",["Ga naar Logboek voor een uitdraai van alle aanpassingen per gebruiker.","Ga naar Kilometers, controleer en exporteer.","Loop de verwijderlijst na bij Privacy (AVG).","Controleer of de cao-regels nog geldig zijn."]);
 }
 function verlopen(){
@@ -934,7 +936,7 @@ function schermApp(){
     <span class="tag">${regCode(s.k.code)}</span>${regNaam(s.k.code)} (${s.k.duur} min)${losTag(s.k)}${s.k.cid?cpRegel(s.k.cid):""}${nogControle(s.k.cid)&&!s.k.los?`<div class="waarsch">Zorg nog niet gecontroleerd. ${nogControle(s.k.cid).oud?"Eerder: "+esc(nogControle(s.k.cid).oud.join("; ")):"Nieuwe cliënt"}. Twijfel je? Bel eerst.</div>`:""}
     ${s.k.bijz?`<div class="laat">⚠ ${esc(s.k.bijz)}</div>`:""}
     ${s.k.sleutel?(ui.open[s.k.id]?`<div>🔑 ${esc(s.k.sleutel)}</div>`:`<div><button data-a="sleutel" data-v="${s.k.id}">🔑 Toon toegang</button></div>`):""}
-    ${s.k.cid?`<div><button data-a="toegang" data-v="${s.k.cid}">✎ Aanbellen / toegang wijzigen</button></div><div><button class="r" data-a="buiten" data-v="${s.k.cid}">Ik kan niet naar binnen</button></div>`:""}
+    ${s.k.cid?`<div><button data-a="toegang" data-v="${s.k.cid}">✎ Aanbellen / toegang wijzigen</button></div><div><button class="r" data-a="buiten" data-v="${s.k.cid}">Niet binnen / geen zorg gewenst</button></div>`:""}
     <div>${gemeld(s.k)?"✔ Signaal zorgtijd gegeven":`<button data-a="tijdsig" data-v="${s.k.id}">⏱ Zorgtijd past niet</button>`}</div></div>`).join("")+
     appKnop(m.dp)).join("")}
   ${extra.map(l=>`<div class="kaart"><div class="tijd">${hm(l.tijd)}</div><b>${esc(clById(l.cid)?.naam||l.naam)}</b><br>${esc(clById(l.cid)?.adres||l.adres)}<br>Losse afspraak · ${regCode(l.code)} (${l.duur} min)${l.cid?cpRegel(l.cid):""}</div>`).join("")}
