@@ -99,7 +99,7 @@ const vandaag = iso(new Date());
 const volgendeMaandag = plus(vandaag, (7-dagNr(vandaag))%7 || 7);
 
 /* Regels uit cao en wet. Bij een nieuwe cao alleen dit aanpassen (kan ook in het scherm "Cao-regels"). */
-const CAO={naam:"Cao VVT 2026-2028",van:"2026-09-01",tot:"2028-08-31",maxCao:10,maxWet:12,maxWeek:60,rust:11,rustKort:8,weekrust:36,pauzeNa:5.5,dg1:3,dg2:4,dg3:5,km1:0.25,km2:0.32,kmGrens:10};
+const CAO={naam:"Cao VVT 2026-2028",van:"2026-09-01",tot:"2028-08-31",maxCao:10,maxWet:12,maxWeek:60,rust:11,rustKort:8,weekrust:36,pauzeNa:5.5,dg1:3,dg2:4,dg3:5,km1:0.25,km2:0.32,kmGrens:10,marge:10,margeMax:20};
 /* ---------- demogegevens ---------- */
 function demo(){
   let z=7; const rnd=()=>(z=(z*16807)%2147483647)/2147483647;
@@ -108,10 +108,10 @@ function demo(){
     thuis:{x:+(0.5+rnd()*9).toFixed(2), y:+(0.5+rnd()*7).toFixed(2)}});
   const alle=[0,1,2,3,4,5,6];
   const staff=[
-    mw(1,"Anouk",32,"beide",[0,1,2,3,4]), mw(2,"Bram",28,"beide",[0,2,3,5,6]),
-    mw(3,"Chantal",24,"beide",[0,1,3,4,5]), mw(4,"Daan",32,"beide",[1,2,3,4,6]),
-    mw(5,"Esra",24,"beide",[0,1,4,5,6]), mw(6,"Femke",20,"beide",[0,1,2,5,6]),
-    mw(7,"Gijs",24,"beide",[2,3,4,5,6]),
+    mw(1,"Anouk",16,"beide",[0,1,2,3,4]), mw(2,"Bram",16,"beide",[0,2,3,5,6]),
+    mw(3,"Chantal",12,"beide",[0,1,3,4,5]), mw(4,"Daan",12,"beide",[1,2,3,4,6]),
+    mw(5,"Esra",12,"beide",[0,1,4,5,6]), mw(6,"Femke",12,"beide",[0,1,2,5,6]),
+    mw(7,"Gijs",12,"beide",[2,3,4,5,6]),
     {...mw(8,"Eigenaresse",40,"beide",[0,1,2,3,4,5,6]), achtervang:true}
   ];
   const achter=["Aalders","Bakker","Claassen","Dekker","Evers","Franken","Geerts","Hendriks","Jacobs","Kuipers","Lammers","Maas","Nijs","Peeters","Roos","Smits","Timmers","Verhagen","Willems","Zeeman"];
@@ -133,7 +133,7 @@ function demo(){
 }
 
 /* ---------- opslag ---------- */
-const KEY="routeplanner-demo-v4";
+const KEY="routeplanner-demo-v5";
 let db;
 try{ db=JSON.parse(localStorage.getItem(KEY)); }catch(e){}
 if(!db || !db.staff) db=demo();
@@ -141,6 +141,7 @@ db.start=db.start||{o:420, a:1020};   // starttijden van de routes
 db.ritten=db.ritten||[];              // afgemelde routes met kilometers
 db.bewaar.rit=db.bewaar.rit??7;
 db.cao={...CAO,...db.cao};
+db.uitval=db.uitval||[];              // ziekmeldingen tijdens een route
 db.ritten=db.ritten.filter(x=>x.dag>=plusMaanden(vandaag,-12*db.bewaar.rit));
 let cache={};
 function bewaar(wat){
@@ -194,11 +195,11 @@ function kosten(seq,dp,mw){
 const mag=(route,k)=>(!CODES[k.code].vpk || route.mw.niveau==="VPK");
 function voegIn(routes,k,dp){
   let best=null;
-  const vast=k.vast && routes.find(r=>r.mw.id===k.vast && mag(r,k));
+  const vast=k.vast && routes.find(r=>r.mw.id===k.vast && !r.dicht && mag(r,k));
   for(const r of (vast?[vast]:routes)){
-    if(!mag(r,k)) continue;
+    if(!mag(r,k)||r.dicht) continue;
     const oud=kosten(r.seq,dp,r.mw);
-    for(let i=0;i<=r.seq.length;i++){
+    for(let i=r.vanaf||0;i<=r.seq.length;i++){
       const s=r.seq.slice(); s.splice(i,0,k);
       const d=kosten(s,dp,r.mw)-oud;
       if(!best || d<best.d) best={d,r,i};
@@ -229,19 +230,34 @@ function verbeter(routes,dp){
     if(!winst) break;
   }
 }
-function beschikbaar(dag,dp){
+/* ziek = hele dag (beheer) of vanaf het dagdeel van een ziekmelding onderweg */
+const isZiek=(s,dag,dp)=>s.ziek.includes(dag)||db.uitval.some(u=>u.mw===s.id&&u.dag===dag&&(u.dp==="o"||dp==="a"));
+function beschikbaar(dag,dp){ return ingeroosterd(dag,dp).filter(s=>!isZiek(s,dag,dp)); }
+function ingeroosterd(dag,dp){
   const d=dagNr(dag), dienst=dp==="o"?"ochtend":"avond";
   return db.staff.filter(s=>s.dagen.includes(d) && (s.dienst===dienst||s.dienst==="beide")
-    && s.in<=dag && (!s.uit||dag<=s.uit) && !s.ziek.includes(dag));
+    && s.in<=dag && (!s.uit||dag<=s.uit));
 }
 /* in dienst en niet ziek: handmatig inzetbaar, ook buiten het eigen rooster */
-const inzetbaar=dag=>db.staff.filter(s=>s.in<=dag && (!s.uit||dag<=s.uit) && !s.ziek.includes(dag));
-const buitenRooster=(s,dag,dp)=>!beschikbaar(dag,dp).includes(s);
-function bouw(dag,dp,uren,bezet){
-  const lijst=taken(dag,dp);
-  if(!lijst.length) return {routes:[],rest:[]};
+const inzetbaar=(dag,dp)=>db.staff.filter(s=>s.in<=dag && (!s.uit||dag<=s.uit) && !isZiek(s,dag,dp));
+const buitenRooster=(s,dag,dp)=>!ingeroosterd(dag,dp).includes(s);
+const contract=(s,ma)=>s.in>plus(ma,6)||(s.uit&&s.uit<ma)?0:s.uren;
+/* uren die meetellen zonder route: vaste overige uren en ziekte */
+const vasteUren=(s,ma)=>contract(s,ma)?(s.overig||0)+db.uitval.filter(u=>u.mw===s.id&&u.dag>=ma&&u.dag<=plus(ma,6)).reduce((n,u)=>n+u.gemist/60,0)+s.ziek.filter(d=>d>=ma&&d<=plus(ma,6)&&s.dagen.includes(dagNr(d))).length*s.uren/s.dagen.length:0;
+function klasse(s,u){                       // 0 binnen marge, 1 tot nood-marge, 2 achtervang, 3 daarboven
+  if(s.achtervang) return 2;
+  const straks=u+4.5;
+  return straks<=s.uren*(1+db.cao.marge/100)?0:straks<=s.uren*(1+db.cao.margeMax/100)?1:3;
+}
+function bouw(dag,dp,uren,bezet,saldo){
+  const alles=taken(dag,dp), uit=db.uitval.filter(u=>u.dag===dag&&u.dp===dp);
+  const gedaan=new Set(uit.flatMap(u=>u.ids));
+  const vastRoutes=uit.map(u=>({mw:mwById(u.mw), seq:u.ids.map(i=>alles.find(k=>k.id===i)).filter(Boolean), dicht:true})).filter(r=>r.mw&&r.seq.length);
+  const lijst=alles.filter(k=>!gedaan.has(k.id));
+  if(!lijst.length) return {routes:vastRoutes,rest:[]};
   const pool=beschikbaar(dag,dp)
-    .sort((a,b)=>!!a.achtervang-!!b.achtervang || bezet.has(a.id)-bezet.has(b.id) || (uren[a.id]||0)/a.uren-(uren[b.id]||0)/b.uren || a.id-b.id);
+    .sort((a,b)=>klasse(a,uren[a.id]||0)-klasse(b,uren[b.id]||0) || bezet.has(a.id)-bezet.has(b.id)
+      || ((saldo[a.id]||0)+(uren[a.id]||0))/a.uren-((saldo[b.id]||0)+(uren[b.id]||0))/b.uren || a.id-b.id);
   const werk=lijst.reduce((n,k)=>n+k.duur+8,0);
   const hand=db.hand[dag+dp];
   const maak=n=>{
@@ -258,10 +274,14 @@ function bouw(dag,dp,uren,bezet){
   };
   if(hand){
     const routes=hand.map(h=>({mw:mwById(h.mw), seq:h.ids.map(i=>lijst.find(k=>k.id===i)).filter(Boolean)}))
-      .filter(r=>r.mw && inzetbaar(dag).includes(r.mw));
+      .filter(r=>r.mw && inzetbaar(dag,dp).includes(r.mw));
     const gehad=new Set(routes.flatMap(r=>r.seq.map(k=>k.id)));
+    if(uit.length){                           // collega's die onderweg zijn: alleen ná het moment van melden
+      const tijd=Math.max(...uit.map(u=>u.tijd));
+      for(const r of routes){ const af=rit(dag,dp,r.mw.id); r.dicht=!!af&&af.eind!=null; r.vanaf=reken(r.seq,dp,r.mw).stops.filter(x=>x.begin<=tijd).length; }
+    }
     const rest=lijst.filter(k=>!gehad.has(k.id)).filter(k=>!voegIn(routes,k,dp));
-    return {routes,rest,hand:true};
+    return {routes:[...routes,...vastRoutes],rest,hand:true};
   }
   // probeer een paar aantallen routes en kies het beste resultaat
   const score=p=>p.rest.length*1e6+p.routes.reduce((s,r)=>{const x=reken(r.seq,dp,r.mw);
@@ -272,18 +292,26 @@ function bouw(dag,dp,uren,bezet){
     const nieuw=maak(n), sc=score(nieuw);
     if(sc<beste){ res=nieuw; beste=sc; }
   }
+  res.routes=[...res.routes,...vastRoutes];
   return res;
 }
 function week(dag){
   const ma=plus(dag,-dagNr(dag));
   if(cache[ma]) return cache[ma];
-  const uren={}, dagen={};
+  const uren={}, dagen={}, saldo={};
+  const nr=Math.round((datum(ma)-datum("2026-01-05"))/6048e5);
+  for(let k=((nr%4)+4)%4;k>0;k--){           // eerdere weken in dit blok van 4 weken
+    const eerder=plus(ma,-7*k), w=week(eerder);
+    for(const s of db.staff) saldo[s.id]=(saldo[s.id]||0)+(w.uren[s.id]||0)-contract(s,eerder);
+  }
+  for(const s of db.staff) uren[s.id]=vasteUren(s,ma);
   for(let i=0;i<7;i++){
-    const d=plus(ma,i), o=bouw(d,"o",uren,new Set()), a=bouw(d,"a",uren,new Set(o.routes.map(r=>r.mw.id)));
-    for(const [dp,p] of [["o",o],["a",a]]) for(const r of p.routes) uren[r.mw.id]=(uren[r.mw.id]||0)+reken(r.seq,dp,r.mw).duur/60;
+    const d=plus(ma,i), o=bouw(d,"o",uren,new Set(),saldo), a=bouw(d,"a",uren,new Set(o.routes.map(r=>r.mw.id)),saldo);
+    for(const [dp,p] of [["o",o],["a",a]]) for(const r of p.routes) { const x=reken(r.seq,dp,r.mw), af=rit(d,dp,r.mw.id);   // woon-werk telt niet; werkelijke eindtijd gaat voor
+      uren[r.mw.id]=(uren[r.mw.id]||0)+((af&&af.eind!=null?af.eind-db.start[dp]:x.duur)-rij(r.mw.thuis||BASIS,r.seq[0]))/60; }
     dagen[d]={o,a};
   }
-  return cache[ma]={dagen,uren};
+  return cache[ma]={dagen,uren,saldo};
 }
 
 /* ---------- signalen Arbeidstijdenwet en cao VVT 2026-2028: waarschuwen, nooit blokkeren ---------- */
@@ -345,7 +373,10 @@ function signalen(dag){
       eind=Math.max(eind,x.tot);
     }
     if(aantal && rustblok<c.weekrust*60) zeg(7,"Wet",`geen ${c.weekrust} uur aaneengesloten rust rond deze week`);
-    per[s.id]={meld,werk:weekwerk};
+    const c0=contract(s,ma), totaal=weekwerk/60+vasteUren(s,ma);
+    if(c0&&!s.achtervang){ const pct=Math.round((totaal/c0-1)*100);
+      if(Math.abs(pct)>c.marge) zeg(7,Math.abs(pct)>c.margeMax?"Rooster":"Let op",`${pct>0?"+":""}${pct}% ten opzichte van ${s.uren} contracturen`); }
+    per[s.id]={meld,werk:weekwerk,totaal};
   }
   return cache[sleutel]=per;
 }
@@ -354,13 +385,13 @@ const meldHtml=l=>l.map(m=>`<div class="${m.soort==="Let op"?"letop":"waarsch"}"
 
 /* ---------- schermen ---------- */
 const ui={rol:"B",tab:"plan",dag:volgendeMaandag,dp:"o",mw:1,open:{}};
-const TABS={plan:"Planning",cl:"Cliënten",mw:"Personeel",week:"Weekoverzicht",km:"Kilometers",cao:"Cao-regels",io:"Import / export",help:"Handleiding",av:"Privacy (AVG)"};
+const TABS={plan:"Planning",cl:"Cliënten",mw:"Personeel",week:"Weekoverzicht",km:"Kilometers",ort:"ORT-uren",cao:"Cao-regels",io:"Import / export",help:"Handleiding",av:"Privacy (AVG)"};
 function teken(){
   $("#titel").textContent="Routeplanner wijkverpleging"+(ORG?" – "+ORG:"");
   $("#rolB").className=ui.rol==="B"?"aan":""; $("#rolM").className=ui.rol==="M"?"aan":"";
   $("#nav").hidden=ui.rol==="M";
   $("#nav").innerHTML=Object.entries(TABS).map(([k,v])=>`<button data-a="tab" data-v="${k}" class="${ui.tab===k?"aan":""}">${v}</button>`).join("");
-  $("#main").innerHTML= ui.rol==="M"?schermApp():{plan:schermPlan,cl:schermCl,mw:schermMw,week:schermWeek,km:schermKm,cao:schermCao,io:schermIo,help:schermHelp,av:schermAvg}[ui.tab]();
+  $("#main").innerHTML= ui.rol==="M"?schermApp():{plan:schermPlan,cl:schermCl,mw:schermMw,week:schermWeek,km:schermKm,ort:schermOrt,cao:schermCao,io:schermIo,help:schermHelp,av:schermAvg}[ui.tab]();
 }
 function kaartSvg(routes){
   const P=p=>(p.x*60).toFixed(0)+","+((8-p.y)*55).toFixed(0);
@@ -386,8 +417,9 @@ function schermPlan(){
   </div>
   <p class="klein">${p.routes.length} routes · ${p.routes.reduce((s,r)=>s+r.seq.length,0)} bezoeken · ${Math.round(reis)} min reistijd (schatting) · ${laat} buiten voorkeurstijd${p.hand?" · <b>handmatig aangepast</b>":""}</p>
   ${p.rest.length?`<div class="waarsch"><b>Nog niet toegewezen (${p.rest.length}):</b> niemand met dit rooster en deze bevoegdheid. Wijs toch iemand toe.
-  ${p.rest.map(k=>`<div class="stop"><span style="flex:1">${hm(k.tijd)} ${esc(k.naam)}</span><select data-inzet="${k.id}" aria-label="Toewijzen"><option value="">toewijzen aan…</option>${inzetbaar(ui.dag).filter(q=>mag({mw:q},k)).map(q=>`<option value="${q.id}">${esc(q.naam)}${buitenRooster(q,ui.dag,ui.dp)?" (buiten rooster)":""}</option>`).join("")}</select></div>`).join("")}</div>`:""}
+  ${p.rest.map(k=>`<div class="stop"><span style="flex:1">${hm(k.tijd)} ${esc(k.naam)}</span><select data-inzet="${k.id}" aria-label="Toewijzen"><option value="">toewijzen aan…</option>${inzetbaar(ui.dag,ui.dp).filter(q=>mag({mw:q},k)).map(q=>`<option value="${q.id}">${esc(q.naam)}${buitenRooster(q,ui.dag,ui.dp)?" (buiten rooster)":""}</option>`).join("")}</select></div>`).join("")}</div>`:""}
   ${ui.dag<db.cao.van||ui.dag>db.cao.tot?`<div class="letop">${esc(db.cao.naam)} geldt van ${nl(db.cao.van)} tot en met ${nl(db.cao.tot)}. Werk de cao-regels bij.</div>`:""}
+  ${uitvalBlok()}
   ${losBuiten()}
   <div class="kaart">${kaartSvg(p.routes)}</div>
   <div class="raster">${p.routes.map((r,i)=>routeKaart(r,i,res[i],p)).join("")||"<p>Geen bezoeken of geen personeel op deze dag.</p>"}</div>`;
@@ -398,15 +430,15 @@ function losBuiten(){
 }
 function routeKaart(r,i,x,p){
   const kort=x.duur<240?" · korter dan 4 uur":x.duur>300?" · <span class='laat'>langer dan 5 uur</span>":"";
-  return `<div class="kaart"><h3><span class="stip" style="background:${KLEUR[i%8]}"></span>Route ${i+1} · <select data-wissel="${i}" aria-label="Medewerker van route ${i+1}">${inzetbaar(ui.dag).map(q=>`<option value="${q.id}" ${q.id===r.mw.id?"selected":""}>${esc(q.naam)}${buitenRooster(q,ui.dag,ui.dp)?" (buiten rooster)":""}</option>`).join("")}</select> <span class="tag">${r.mw.niveau}</span></h3>
+  return `<div class="kaart"><h3><span class="stip" style="background:${KLEUR[i%8]}"></span>Route ${i+1} · ${r.dicht&&!inzetbaar(ui.dag,ui.dp).includes(r.mw)?esc(r.mw.naam)+" (ziek)":`<select data-wissel="${i}" aria-label="Medewerker van route ${i+1}">${inzetbaar(ui.dag,ui.dp).map(q=>`<option value="${q.id}" ${q.id===r.mw.id?"selected":""}>${esc(q.naam)}${buitenRooster(q,ui.dag,ui.dp)?" (buiten rooster)":""}</option>`).join("")}</select>`} <span class="tag">${r.mw.niveau}</span></h3>
   <div class="klein">${hm(db.start[ui.dp])}–${hm(db.start[ui.dp]+x.duur)} · ${(x.duur/60).toFixed(1).replace(".",",")} uur · ${Math.round(x.km)} km met de auto${kort}${ritTekst(ui.dag,ui.dp,r.mw.id)}</div>
   ${meldHtml(meldingen(ui.dag,r.mw.id))}
   ${x.stops.map((s,j)=>`<div class="stop"><span class="tijd">${hm(s.begin)}</span><div style="flex:1">
-    <b>${esc(s.k.naam)}</b>${s.k.los?' <span class="tag">los</span>':""}<br>
+    <b>${esc(s.k.naam)}</b>${s.k.los?' <span class="tag">los</span>':""}${overgenomen(ui.dag,s.k.id)&&!r.dicht?' <span class="tag">overgenomen</span>':""}<br>
     <span class="klein">${regCode(s.k.code)} ${regNaam(s.k.code)} · ${s.k.duur} min · voorkeur ${hm(s.k.tijd)} ±${s.k.marge}</span>
     ${s.teLaat>0?`<div class="laat">${Math.round(s.teLaat)} min later dan gewenst</div>`:""}
-    <div class="mini"><button data-a="schuif" data-v="${i},${j},-1" aria-label="Eerder">↑</button> <button data-a="schuif" data-v="${i},${j},1" aria-label="Later">↓</button>
-    <select data-verplaats="${i},${j}" aria-label="Verplaats naar route"><option value="">verplaats naar…</option>${p.routes.map((q,n)=>n!==i&&mag(q,s.k)?`<option value="${n}">route ${n+1} ${esc(q.mw.naam)}</option>`:"").join("")}</select></div>
+    <div class="mini" ${r.dicht?"hidden":""}><button data-a="schuif" data-v="${i},${j},-1" aria-label="Eerder">↑</button> <button data-a="schuif" data-v="${i},${j},1" aria-label="Later">↓</button>
+    <select data-verplaats="${i},${j}" aria-label="Verplaats naar route"><option value="">verplaats naar…</option>${p.routes.map((q,n)=>n!==i&&!q.dicht&&mag(q,s.k)?`<option value="${n}">route ${n+1} ${esc(q.mw.naam)}</option>`:"").join("")}</select></div>
   </div></div>`).join("")}</div>`;
 }
 function handmatig(actie){
@@ -439,10 +471,12 @@ function schermWeek(){
   <h2>Signalen arbeidstijden</h2>
   ${db.staff.map(s=>{const l=signalen(ma)[s.id]?.meld||[];return l.length?`<div class="kaart"><h3>${esc(s.naam)}</h3>${meldHtml(l.map(m=>({...m,tekst:(m.d<7?DAGEN[m.d]+" "+nl(plus(ma,m.d))+": ":"")+m.tekst})))}</div>`:""}).join("")||"<p class='klein'>Geen signalen deze week.</p>"}
   <p class="klein">Niet gecontroleerd: gemiddelden over 4 en 16 weken, 22 vrije weekenden per jaar, vaste vrije dag, rooster 28 dagen vooraf en uren buiten de routes.</p>
-  <h2>Werktijd per medewerker (routes, volgens cao)</h2>
-  <div class="tabel"><table><tr><th>Naam</th><th>Contract</th><th>Gepland</th><th>Verschil</th></tr>
-  ${db.staff.filter(s=>!s.uit||s.uit>=ma).map(s=>{const g=Math.round((signalen(ma)[s.id]?.werk||0)/6)/10, v=Math.round((g-s.uren)*10)/10;
-    return `<tr><td>${esc(s.naam)}</td><td>${s.uren}</td><td>${String(g).replace(".",",")}</td><td class="${v>0?"laat":""}">${v>0?"+":""}${String(v).replace(".",",")}</td></tr>`}).join("")}</table></div>`;
+  <h2>Uren ten opzichte van het contract</h2>
+  <div class="tabel"><table><tr><th>Naam</th><th>Contract</th><th>Deze week</th><th>Afwijking</th><th>Saldo in dit blok van 4 weken</th></tr>
+  ${db.staff.filter(s=>contract(s,ma)).map(s=>{const t=signalen(ma)[s.id].totaal, pct=Math.round((t/s.uren-1)*100), sal=(w.saldo[s.id]||0)+t-s.uren;
+    const kl=s.achtervang?"":Math.abs(pct)>db.cao.margeMax?"laat":"";
+    return `<tr><td>${esc(s.naam)}${s.achtervang?" (achtervang)":""}</td><td>${s.uren}</td><td>${uur(t*60)}</td><td class="${kl}">${pct>0?"+":""}${pct}%</td><td>${sal>0?"+":""}${uur(sal*60)}</td></tr>`}).join("")}</table></div>
+  <p class="klein">Geteld: werktijd op de routes, vaste overige uren en ziekte. Wie in het saldo achterloopt, krijgt als eerste weer routes. Vakantie en verlof zitten er nog niet in.</p>`;
 }
 const rit=(dag,dp,mw)=>db.ritten.find(x=>x.dag===dag&&x.dp===dp&&x.mw===mw);
 const autoNaam=a=>a==="zaak"?"Auto "+(ORG||"van de zaak"):"Eigen auto";
@@ -478,8 +512,36 @@ function ritForm(dp){
       const gereden=standEind!=null?standEind-open.standStart:+f.get("km");
       if(gereden<0||gereden>500) return "Controleer de kilometerstand.";
       Object.assign(open,{eind,standEind,km:gereden,planEind:Math.round(open.start+x.duur),planKm:Math.round(x.km),thuisKm:Math.round(x.thuisKm),terugKm:Math.round(km(r.seq[r.seq.length-1],r.mw.thuis||BASIS))});
+      open.werkStart=Math.round(open.start+rij(r.mw.thuis||BASIS,r.seq[0]));
       bewaar("Einde route "+nl(dag)+" "+NAAM[dp]+": "+gereden+" km");
     });
+}
+function ziekForm(dp){
+  const r0=routeVan(dp), open=rit(ui.dag,dp,ui.mw); if(!r0||!open||open.eind!=null) return;
+  const dag=ui.dag, mw=r0.mw, x=reken(r0.seq,dp,mw);
+  form("Ziek melden",
+    `<p class="klein">De bezoeken die je nog niet hebt gedaan gaan naar collega's. Geef geen reden of klachten door.</p>
+     ${keuze("Laatste bezoek dat je hebt afgerond","laatste",[[0,"nog geen bezoek"],...x.stops.map((st,i)=>[i+1,hm(st.begin)+" "+st.k.naam])],0)}
+     ${veld("Gereden km tot nu","km",0,"number","min=0 max=500 step=1 required")}`,
+    f=>{
+      if(rit(dag,dp,mw.id)?.eind!=null) return "Deze route is al afgesloten.";
+      const n=+f.get("laatste"), tijd=n?Math.round(x.stops[n-1].eind):db.start[dp];
+      const plan=week(dag).dagen[dag];
+      let gemist=Math.max(0,db.start[dp]+x.duur-tijd);
+      if(dp==="o") for(const q of plan.a.routes) if(q.mw.id===mw.id) gemist+=reken(q.seq,"a",q.mw).duur;
+      // routes van collega's vastzetten zoals ze nu zijn
+      db.hand[dag+dp]=plan[dp].routes.filter(q=>q.mw.id!==mw.id&&!q.dicht).map(q=>({mw:q.mw.id,ids:q.seq.map(k=>k.id)}));
+      db.uitval.push({id:db.nid++,dag,dp,mw:mw.id,naam:mw.naam,tijd,ids:r0.seq.slice(0,n).map(k=>k.id),over:r0.seq.slice(n).map(k=>k.id),gemist:Math.round(gemist)});
+      const deel=reken(r0.seq.slice(0,n),dp,mw), laatste=n?r0.seq[n-1]:null;
+      Object.assign(open,{eind:tijd,km:+f.get("km"),planEind:tijd,planKm:Math.round(deel.km),thuisKm:Math.round(deel.thuisKm),
+        terugKm:laatste?Math.round(km(laatste,mw.thuis||BASIS)):0,werkStart:n?Math.round(db.start[dp]+rij(mw.thuis||BASIS,r0.seq[0])):tijd,ziek:true});
+      bewaar("Ziekmelding onderweg: "+mw.naam+" "+nl(dag)+" "+NAAM[dp]);
+    });
+}
+const overgenomen=(dag,id)=>db.uitval.find(u=>u.dag===dag&&u.over.includes(id));
+function uitvalBlok(){
+  return db.uitval.filter(u=>u.dag===ui.dag).map(u=>`<div class="waarsch"><b>Ziekmelding:</b> ${esc(u.naam)} (${NAAM[u.dp].toLowerCase()}, na ${hm(u.tijd)}). ${u.over.length} bezoeken overgedragen. Informeer de collega's.
+    <button data-a="uitvalweg" data-v="${u.id}">Ongedaan maken</button></div>`).join("");
 }
 function schermKm(){
   const maand=ui.dag.slice(0,7), l=db.ritten.filter(x=>x.dag.startsWith(maand)).sort((a,b)=>a.dag.localeCompare(b.dag)||a.start-b.start);
@@ -509,7 +571,58 @@ function achtervangBlok(ma){
     if(r.mw.achtervang){ n++; m+=reken(r.seq,dp,r.mw).duur; }
   return `<div class="kaart"><h3>Gaten opgevangen door achtervang</h3><p>${n} routes, ${uur(m)} uur deze week.</p></div>`;
 }
-const CAOVELD=[["maxCao","Max. uren per dag (cao)"],["maxWet","Max. uren per dienst (wet)"],["maxWeek","Max. uren per week (wet)"],["rust","Rust tussen diensten, uren"],["rustKort","Ingekorte rust, uren"],["weekrust","Wekelijkse rust, uren"],["pauzeNa","Pauze nodig na uren"],["dg1","Werkdagen bij t/m 15 uur"],["dg2","Werkdagen bij 16 t/m 24 uur"],["dg3","Werkdagen boven 24 uur"],["km1","Eigen auto: euro per km, eerste deel"],["kmGrens","Eerste deel: tot km per dag"],["km2","Eigen auto: euro per km daarboven"]];
+/* ---------- ORT volgens cao VVT art. 4.4 ---------- */
+function feestdag(d){
+  const j=+d.slice(0,4), a=j%19, b=Math.floor(j/100), c=j%100, h=(19*a+b-Math.floor(b/4)-Math.floor((b-Math.floor((b+8)/25)+1)/3)+15)%30,
+    l=(32+2*(b%4)+2*Math.floor(c/4)-h-c%4)%7, m=Math.floor((a+11*h+22*l)/451), n=h+l-7*m+114;
+  const pasen=j+"-0"+Math.floor(n/31)+"-"+String(n%31+1).padStart(2,"0");
+  const koning=datum(j+"-04-27").getDay()===0?j+"-04-26":j+"-04-27";
+  return [j+"-01-01",pasen,plus(pasen,1),plus(pasen,39),plus(pasen,49),plus(pasen,50),j+"-12-25",j+"-12-26",koning,j+"-05-05"].includes(d);
+}
+function ortBlokken(d){                      // [van, tot, procent] in minuten van de dag
+  const u=h=>h*60, wd=dagNr(d);
+  if(wd===6||feestdag(d)) return [[0,u(24),60]];
+  const l=wd===5?[[0,u(6),52],[u(6),u(8),38],[u(12),u(22),38],[u(22),u(24),52]]:[[0,u(6),47],[u(6),u(7),22],[u(20),u(22),22],[u(22),u(24),47]];
+  if(d.endsWith("-12-24")||d.endsWith("-12-31"))
+    return [...l.map(([a,b,p])=>[a,Math.min(b,u(18)),p]).filter(x=>x[1]>x[0]),[u(18),u(24),60]];
+  return l;
+}
+function werkblokken(maand,bron){            // bron: "af" = afgemelde routes, "plan" = planning
+  if(bron==="af") return db.ritten.filter(x=>x.dag.startsWith(maand)&&x.eind!=null)
+    .map(x=>({mw:x.mw,naam:x.naam,dag:x.dag,van:x.werkStart??x.start,tot:x.eind}));
+  const uit=[];
+  for(let d=maand+"-01";d.startsWith(maand);d=plus(d,1)){
+    const dag=week(d).dagen[d];
+    for(const dp of ["o","a"]) for(const r of dag[dp].routes){
+      const x=reken(r.seq,dp,r.mw);
+      uit.push({mw:r.mw.id,naam:r.mw.naam,dag:d,van:Math.round(db.start[dp]+rij(r.mw.thuis||BASIS,r.seq[0])),tot:Math.round(db.start[dp]+x.duur)});
+    }
+    for(const l of db.los) if(l.dag===d&&l.dp==="x"&&l.mw) uit.push({mw:l.mw,naam:mwById(l.mw)?.naam||"",dag:d,van:l.tijd,tot:l.tijd+l.duur});
+  }
+  return uit;
+}
+function ortRegels(maand,bron){
+  return werkblokken(maand,bron).flatMap(w=>ortBlokken(w.dag).map(([a,b,p])=>({...w,pct:p,van:Math.max(a,w.van),tot:Math.min(b,w.tot)})).filter(x=>x.tot>x.van))
+    .sort((a,b)=>a.naam.localeCompare(b.naam)||a.dag.localeCompare(b.dag)||a.van-b.van);
+}
+const PCT=[22,38,47,52,60];
+const uren2=m=>(m/60).toLocaleString("nl-NL",{minimumFractionDigits:2,maximumFractionDigits:2});
+function schermOrt(){
+  const maand=ui.dag.slice(0,7), bron=ui.ortBron||"plan", l=ortRegels(maand,bron), per={};
+  l.forEach(x=>{const p=per[x.mw]=per[x.mw]||{naam:x.naam}; p[x.pct]=(p[x.pct]||0)+x.tot-x.van;});
+  return `<div class="balk"><label>Maand <input type="month" id="kiesmaand" value="${maand}"></label>
+    <label>Bron <select id="kiesbron"><option value="plan">planning (vooruitblik)</option><option value="af" ${bron==="af"?"selected":""}>afgemelde routes (voor salaris)</option></select></label>
+    <button data-a="ortcsv">Exporteer voor salaris (CSV)</button></div>
+  <h2>ORT-uren per medewerker</h2><div class="tabel"><table><tr><th>Naam</th>${PCT.map(p=>`<th>${p}%</th>`).join("")}</tr>
+  ${Object.values(per).map(p=>`<tr><td>${esc(p.naam)}</td>${PCT.map(n=>`<td>${p[n]?uren2(p[n]):""}</td>`).join("")}</tr>`).join("")||"<tr><td colspan=6>Geen ORT-uren gevonden.</td></tr>"}</table></div>
+  <p class="klein">Volgens cao VVT art. 4.4, inclusief zon- en feestdagen en de avond van 24 en 31 december. Woon-werktijd telt niet mee.</p>`;
+}
+function ortCsv(){
+  const maand=ui.dag.slice(0,7), bron=ui.ortBron||"plan";
+  download("ort-"+maand+"-"+(bron==="af"?"afgemeld":"planning")+".csv",[["Naam","Datum","Van","Tot","ORT %","Uren"],
+    ...ortRegels(maand,bron).map(x=>[x.naam,nl(x.dag),hm(x.van),x.tot===1440?"24:00":hm(x.tot),x.pct,uren2(x.tot-x.van)])]);
+}
+const CAOVELD=[["maxCao","Max. uren per dag (cao)"],["maxWet","Max. uren per dienst (wet)"],["maxWeek","Max. uren per week (wet)"],["rust","Rust tussen diensten, uren"],["rustKort","Ingekorte rust, uren"],["weekrust","Wekelijkse rust, uren"],["pauzeNa","Pauze nodig na uren"],["dg1","Werkdagen bij t/m 15 uur"],["dg2","Werkdagen bij 16 t/m 24 uur"],["dg3","Werkdagen boven 24 uur"],["km1","Eigen auto: euro per km, eerste deel"],["kmGrens","Eerste deel: tot km per dag"],["km2","Eigen auto: euro per km daarboven"],["marge","Uren: normale marge, %"],["margeMax","Uren: marge bij nood, %"]];
 function schermCao(){
   const c=db.cao, v=(k,l,t)=>`<label class="veld">${l}<input data-cao="${k}" type="${t}" value="${esc(c[k])}" ${t==="number"?'step="0.01" min="0"':""}></label>`;
   return `<div class="kaart"><h2>Cao-regels</h2><p class="klein">Verschijnt er een nieuwe cao, pas dan hier de waarden aan. De signalen en kilometervergoeding rekenen direct mee. Bron nu: cao VVT 2026-2028 (versie november 2026) en de Arbeidstijdenwet.</p>
@@ -596,7 +709,7 @@ function schermHelp(){
   blok("Nieuwe cliënt",["Ga naar Cliënten en kies Intake.","Vul per zorgmoment dagdeel, zorgcode, voorkeurstijd, marge, zorgtijd en dagen in.","Noteer alleen de toegangsinformatie die nodig is.","Stopt de zorg, kies dan Einde zorg."])+
   blok("Personeel",["Ga naar Personeel en kies In dienst, Wijzig of Uit dienst.","Zet Achtervang aan voor wie alleen gaten vult.","Meld ziekte bij de gekozen datum: de routes worden opnieuw berekend."])+
   blok("Planning",["Kies datum en ochtend of avond.","Controleer rode meldingen en 'Niet ingepland'.","Verschuif bezoeken met de pijlen, of kies een andere route of medewerker.","Signalen blokkeren niet. Ze zijn bedoeld om bewust te kiezen."])+
-  blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers."])+
+  blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers.","Word je ziek onderweg: druk op Ziek melden en bel ook even. Meer kun je als medewerker niet wijzigen."])+
   blok("Beheer per maand",["Ga naar Kilometers, controleer en exporteer.","Loop de verwijderlijst na bij Privacy (AVG).","Controleer of de cao-regels nog geldig zijn."]);
 }
 function verlopen(){
@@ -625,8 +738,9 @@ function schermAvg(){
 }
 function appKnop(dp){
   const x=rit(ui.dag,dp,ui.mw);
+  if(x&&x.ziek) return `<p>Ziek gemeld om ${hm(x.eind)}. Beterschap.</p>`;
   if(x&&x.eind!=null) return `<p>✔ Route klaar${ritTekst(ui.dag,dp,ui.mw)}</p>`;
-  return (x?`<p>${ritTekst(ui.dag,dp,ui.mw).slice(3)}</p>`:"")+`<p><button class="p" style="width:100%" data-a="${x?"einde":"start"}" data-v="${dp}">${x?"Einde route":"Start route"}</button></p>`;
+  return (x?`<p>${ritTekst(ui.dag,dp,ui.mw).slice(3)}</p>`:"")+`<p><button class="p" style="width:100%" data-a="${x?"einde":"start"}" data-v="${dp}">${x?"Einde route":"Start route"}</button></p>`+(x?`<p><button class="r" style="width:100%" data-a="ziekweg" data-v="${dp}">Ziek melden</button></p>`:"");
 }
 function schermApp(){
   const actief=db.staff.filter(s=>!s.uit||s.uit>=vandaag);
@@ -638,7 +752,7 @@ function schermApp(){
   <div class="telefoon"><div class="kop"><b>Mijn route</b><br>${DAGEN[dagNr(ui.dag)]} ${nl(ui.dag)}</div><div class="in">
   <div class="balk"><button data-a="dag" data-v="-1">‹ Vorige</button><button data-a="dag" data-v="1">Volgende ›</button></div>
   ${mijn.length||extra.length?meldHtml(meldingen(ui.dag,ui.mw)):""}
-  ${mijn.map(m=>`<h3>${NAAM[m.dp]} · ${hm(db.start[m.dp])}–${hm(db.start[m.dp]+m.x.duur)} · ${Math.round(m.x.km)} km</h3>`+m.x.stops.map(s=>`<div class="kaart"><div class="tijd">${hm(s.begin)} – ${hm(s.eind)}</div><b>${esc(s.k.naam)}</b><br>${esc(s.k.adres)}<br>
+  ${mijn.map(m=>`<h3>${NAAM[m.dp]} · ${hm(db.start[m.dp])}–${hm(db.start[m.dp]+m.x.duur)} · ${Math.round(m.x.km)} km</h3>`+m.x.stops.map(s=>`<div class="kaart"><div class="tijd">${hm(s.begin)} – ${hm(s.eind)}${overgenomen(ui.dag,s.k.id)?' <span class="tag">overgenomen</span>':""}</div><b>${esc(s.k.naam)}</b><br>${esc(s.k.adres)}<br>
     <span class="tag">${regCode(s.k.code)}</span>${regNaam(s.k.code)} (${s.k.duur} min)
     ${s.k.bijz?`<div class="laat">⚠ ${esc(s.k.bijz)}</div>`:""}
     ${s.k.sleutel?(ui.open[s.k.id]?`<div>🔑 ${esc(s.k.sleutel)}</div>`:`<div><button data-a="sleutel" data-v="${s.k.id}">🔑 Toon toegang</button></div>`):""}</div>`).join("")+
@@ -667,11 +781,12 @@ function mwForm(id){
     `<div class="rij">${veld("Naam","naam",s.naam,"text","required")}${keuze("Niveau","niveau",[["VIG","Verzorgende IG"],["VPK","Verpleegkundige (optie voor later)"]],s.niveau)}</div>
      <div class="rij">${veld("Uren per week","uren",s.uren,"number","min=1 max=40 required")}${keuze("Dienst","dienst",[["beide","ochtend en avond"],["ochtend","alleen ochtend"],["avond","alleen avond"]],s.dienst)}${veld("In dienst","in",s.in,"date","required")}</div>
      <div class="rij">${veld("Woonlocatie oost (0–10 km)","tx",s.thuis?.x??5,"number","min=0 max=10 step=0.01")}${veld("Woonlocatie noord (0–8 km)","ty",s.thuis?.y??4,"number","min=0 max=8 step=0.01")}</div>
+     ${veld("Vaste uren buiten de routes per week (overleg, administratie)","overig",s.overig||0,"number","min=0 max=40 step=0.5")}
      <p><label><input type="checkbox" name="achtervang" ${s.achtervang?"checked":""}> Achtervang: alleen inzetten om gaten te vullen</label></p>
      <div class="veld">Werkdagen${dagvak("dagen",s.dagen)}</div>`,
     f=>{
       if(!id && db.staff.filter(x=>!x.uit||x.uit>=vandaag).length>=20) return "Maximum van 20 medewerkers bereikt.";
-      const nw={naam:f.get("naam"),niveau:f.get("niveau"),uren:+f.get("uren"),dienst:f.get("dienst"),in:f.get("in"),dagen:f.getAll("dagen").map(Number),thuis:{x:+f.get("tx"),y:+f.get("ty")},achtervang:!!f.get("achtervang")};
+      const nw={naam:f.get("naam"),niveau:f.get("niveau"),uren:+f.get("uren"),dienst:f.get("dienst"),in:f.get("in"),dagen:f.getAll("dagen").map(Number),thuis:{x:+f.get("tx"),y:+f.get("ty")},achtervang:!!f.get("achtervang"),overig:+f.get("overig")};
       if(!nw.dagen.length) return "Kies minstens één werkdag.";
       if(id) Object.assign(s,nw); else db.staff.push({id:db.nid++,uit:"",ziek:[],...nw});
       bewaar((id?"Medewerker gewijzigd: ":"In dienst: ")+nw.naam);
@@ -731,8 +846,12 @@ const ACT={
   print:()=>window.print(),
   start:startForm,
   einde:ritForm,
+  ziekweg:ziekForm,
+  uitvalweg:v=>{const u=db.uitval.find(u=>u.id===+v); if(!u) return; db.uitval=db.uitval.filter(x=>x!==u);
+    db.ritten=db.ritten.filter(x=>!(x.ziek&&x.dag===u.dag&&x.dp===u.dp&&x.mw===u.mw)); delete db.hand[u.dag+u.dp]; bewaar("Ziekmelding ongedaan gemaakt: "+u.naam);},
   csv:csv,
   export:exportCsv,
+  ortcsv:ortCsv,
   ritweg:v=>{db.ritten=db.ritten.filter(x=>x.id!==+v); bewaar("Afmelding route heropend");},
   opnieuw:()=>{delete db.hand[ui.dag+ui.dp]; bewaar("Route opnieuw berekend "+nl(ui.dag));},
   schuif:v=>{const [i,j,s]=v.split(",").map(Number); handmatig(r=>{const a=r[i].ids; if(a[j+s]===undefined) return; [a[j],a[j+s]]=[a[j+s],a[j]];});},
@@ -770,6 +889,7 @@ document.addEventListener("change",e=>{
   if(t.id==="kiesmaand"&&t.value){ui.dag=t.value+"-01"; teken();}
   if(t.id==="br"){db.bewaar.rit=Math.max(1,+t.value||7); bewaar("Bewaartermijn aangepast"); teken();}
   if(t.id==="bc"||t.id==="bm"){db.bewaar[t.id==="bc"?"client":"mw"]=Math.max(0,+t.value); bewaar("Bewaartermijn aangepast"); teken();}
+  if(t.id==="kiesbron"){ui.ortBron=t.value; teken();}
   if(t.dataset.cao){const k=t.dataset.cao, v=t.type==="number"?Number(t.value):t.value;
     if(t.value!==""&&!(t.type==="number"&&v<0)){db.cao[k]=v; bewaar("Cao-regel aangepast: "+k);} }
   if(t.dataset.import&&t.files[0]){const soort=t.dataset.import; t.files[0].text().then(x=>{alert(importCsv(soort,x)); teken();});}
