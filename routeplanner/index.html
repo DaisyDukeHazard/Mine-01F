@@ -730,16 +730,16 @@ function schermKm(){
   ${Object.values(per).map(p=>`<tr><td>${esc(p.naam)}</td><td>${p.n}</td><td>${p.zaak}</td><td><b>${p.eigen}</b></td></tr>`).join("")||"<tr><td colspan=4>Nog geen afgemelde routes in deze maand.</td></tr>"}</table></div>
   <h2>Vergoeding eigen auto (cao, incl. rit naar huis)</h2><div class="tabel"><table><tr><th>Naam</th><th>Km</th><th>Netto in euro</th></tr>
   ${vergoeding(maand).map(p=>`<tr><td>${esc(p.naam)}</td><td>${p.km}</td><td>${Math.round(p.euro).toLocaleString("nl-NL")}</td></tr>`).join("")||"<tr><td colspan=3>Nog geen ritten met eigen auto.</td></tr>"}</table></div>
-  <h2>Per route</h2><div class="tabel"><table><tr><th>Datum</th><th>Route</th><th>Naam</th><th>Auto</th><th>Start</th><th>Einde (gepland)</th><th>Km (geschat)</th><th>Waarvan thuis → 1e adres</th><th>Extra: naar huis (geschat)</th><th>Tellerstand</th><th></th></tr>
+  <h2>Per route</h2><div class="tabel"><table><tr><th>Datum</th><th>Route</th><th>Naam</th><th>Auto</th><th>Start</th><th>Einde (gepland)</th><th>Gewerkte uren</th><th>Km (geschat)</th><th>Waarvan thuis → 1e adres</th><th>Extra: naar huis (geschat)</th><th>Tellerstand</th><th></th></tr>
   ${l.map(x=>`<tr><td>${nl(x.dag)}</td><td>${NAAM[x.dp]}</td><td>${esc(x.naam)}</td><td>${esc(autoNaam(x.auto,x.kenteken))}</td><td>${hm(x.start)}</td>
-    <td>${x.eind==null?"onderweg":hm(x.eind)+" ("+hm(x.planEind)+")"}</td><td>${x.eind==null?"":"<b>"+x.km+"</b> ("+x.planKm+")"}</td><td>${x.thuisKm??""}</td><td>${x.terugKm??""}</td>
+    <td>${x.eind==null?"onderweg":hm(x.eind)+" ("+hm(x.planEind)+")"}</td><td>${x.eind==null?"":uren2(x.eind-(x.werkStart??x.start))}</td><td>${x.eind==null?"":"<b>"+x.km+"</b> ("+x.planKm+")"}</td><td>${x.thuisKm??""}</td><td>${x.terugKm??""}</td>
     <td>${x.standStart!=null?x.standStart+" – "+(x.standEind??"…"):""}</td><td><button class="r" data-a="ritweg" data-v="${x.id}">Heropen</button></td></tr>`).join("")}</table></div>`;
 }
 function csv(){
   const veilig=v=>'"'+String(v).replace(/^([=+\-@])/,"'$1").replace(/"/g,'""')+'"';
   const maand=ui.dag.slice(0,7);
-  const rijen=[["Datum","Route","Naam","Auto","Kenteken","Start","Einde","Geschatte km","Gereden km","Thuis-1e adres (geschat)","Naar huis, niet in gereden km (geschat)","Stand start","Stand einde"],
-    ...db.ritten.filter(x=>x.dag.startsWith(maand)&&x.eind!=null).map(x=>[nl(x.dag),NAAM[x.dp],x.naam,autoNaam(x.auto),x.kenteken??"",hm(x.start),hm(x.eind),x.planKm,x.km,x.thuisKm,x.terugKm??"",x.standStart??"",x.standEind??""])];
+  const rijen=[["Datum","Route","Naam","Auto","Kenteken","Start","Einde","Geschatte km","Gereden km","Thuis-1e adres (geschat)","Naar huis, niet in gereden km (geschat)","Stand start","Stand einde","Werktijd vanaf","Gewerkte uren"],
+    ...db.ritten.filter(x=>x.dag.startsWith(maand)&&x.eind!=null).map(x=>[nl(x.dag),NAAM[x.dp],x.naam,autoNaam(x.auto),x.kenteken??"",hm(x.start),hm(x.eind),x.planKm,x.km,x.thuisKm,x.terugKm??"",x.standStart??"",x.standEind??"",hm(x.werkStart??x.start),uren2(x.eind-(x.werkStart??x.start))])];
   const a=document.createElement("a");
   a.href=URL.createObjectURL(new Blob(["\ufeff"+rijen.map(r=>r.map(veilig).join(";")).join("\r\n")],{type:"text/csv"}));
   a.download="kilometers-"+maand+".csv"; a.click(); URL.revokeObjectURL(a.href);
