@@ -234,6 +234,9 @@ function beschikbaar(dag,dp){
   return db.staff.filter(s=>s.dagen.includes(d) && (s.dienst===dienst||s.dienst==="beide")
     && s.in<=dag && (!s.uit||dag<=s.uit) && !s.ziek.includes(dag));
 }
+/* in dienst en niet ziek: handmatig inzetbaar, ook buiten het eigen rooster */
+const inzetbaar=dag=>db.staff.filter(s=>s.in<=dag && (!s.uit||dag<=s.uit) && !s.ziek.includes(dag));
+const buitenRooster=(s,dag,dp)=>!beschikbaar(dag,dp).includes(s);
 function bouw(dag,dp,uren,bezet){
   const lijst=taken(dag,dp);
   if(!lijst.length) return {routes:[],rest:[]};
@@ -255,7 +258,7 @@ function bouw(dag,dp,uren,bezet){
   };
   if(hand){
     const routes=hand.map(h=>({mw:mwById(h.mw), seq:h.ids.map(i=>lijst.find(k=>k.id===i)).filter(Boolean)}))
-      .filter(r=>r.mw && pool.includes(r.mw));
+      .filter(r=>r.mw && inzetbaar(dag).includes(r.mw));
     const gehad=new Set(routes.flatMap(r=>r.seq.map(k=>k.id)));
     const rest=lijst.filter(k=>!gehad.has(k.id)).filter(k=>!voegIn(routes,k,dp));
     return {routes,rest,hand:true};
@@ -329,6 +332,8 @@ function signalen(dag){
       if(werk>c.maxWet*60) zeg(d,"Wet",`${uur(werk)} uur werk op een dag (maximaal ${c.maxWet})`);
       else if(werk>c.maxCao*60) zeg(d,"Cao",`${uur(werk)} uur werk op een dag (maximaal ${c.maxCao})`);
       v.forEach(x=>{ if(x.werk>c.pauzeNa*60) zeg(d,"Wet",`route van ${uur(x.werk)} uur: 30 minuten pauze nodig`); });
+      const datumD=plus(ma,d);
+      v.forEach(x=>{ if(buitenRooster(s,datumD,x.dp)) zeg(d,"Let op","ingezet buiten eigen rooster: volgens de cao alleen met instemming"); });
       if(v.length>1) zeg(d,"Let op","ochtend en avond: reistijd naar huis en terug telt als werktijd");
     }
     const norm=s.uren<=15?c.dg1:s.uren<=24?c.dg2:c.dg3;
@@ -380,7 +385,8 @@ function schermPlan(){
     <label>Starttijd ${NAAM[ui.dp].toLowerCase()}routes <input type="time" id="starttijd" value="${hm(db.start[ui.dp])}"></label>
   </div>
   <p class="klein">${p.routes.length} routes · ${p.routes.reduce((s,r)=>s+r.seq.length,0)} bezoeken · ${Math.round(reis)} min reistijd (schatting) · ${laat} buiten voorkeurstijd${p.hand?" · <b>handmatig aangepast</b>":""}</p>
-  ${p.rest.length?`<div class="waarsch"><b>Niet ingepland (${p.rest.length}):</b> ${p.rest.map(k=>esc(k.naam)+" "+hm(k.tijd)).join(", ")}. Er is te weinig (bevoegd) personeel.</div>`:""}
+  ${p.rest.length?`<div class="waarsch"><b>Nog niet toegewezen (${p.rest.length}):</b> niemand met dit rooster en deze bevoegdheid. Wijs toch iemand toe.
+  ${p.rest.map(k=>`<div class="stop"><span style="flex:1">${hm(k.tijd)} ${esc(k.naam)}</span><select data-inzet="${k.id}" aria-label="Toewijzen"><option value="">toewijzen aan…</option>${inzetbaar(ui.dag).filter(q=>mag({mw:q},k)).map(q=>`<option value="${q.id}">${esc(q.naam)}${buitenRooster(q,ui.dag,ui.dp)?" (buiten rooster)":""}</option>`).join("")}</select></div>`).join("")}</div>`:""}
   ${ui.dag<db.cao.van||ui.dag>db.cao.tot?`<div class="letop">${esc(db.cao.naam)} geldt van ${nl(db.cao.van)} tot en met ${nl(db.cao.tot)}. Werk de cao-regels bij.</div>`:""}
   ${losBuiten()}
   <div class="kaart">${kaartSvg(p.routes)}</div>
@@ -392,7 +398,7 @@ function losBuiten(){
 }
 function routeKaart(r,i,x,p){
   const kort=x.duur<240?" · korter dan 4 uur":x.duur>300?" · <span class='laat'>langer dan 5 uur</span>":"";
-  return `<div class="kaart"><h3><span class="stip" style="background:${KLEUR[i%8]}"></span>Route ${i+1} · <select data-wissel="${i}" aria-label="Medewerker van route ${i+1}">${beschikbaar(ui.dag,ui.dp).map(q=>`<option value="${q.id}" ${q.id===r.mw.id?"selected":""}>${esc(q.naam)}</option>`).join("")}</select> <span class="tag">${r.mw.niveau}</span></h3>
+  return `<div class="kaart"><h3><span class="stip" style="background:${KLEUR[i%8]}"></span>Route ${i+1} · <select data-wissel="${i}" aria-label="Medewerker van route ${i+1}">${inzetbaar(ui.dag).map(q=>`<option value="${q.id}" ${q.id===r.mw.id?"selected":""}>${esc(q.naam)}${buitenRooster(q,ui.dag,ui.dp)?" (buiten rooster)":""}</option>`).join("")}</select> <span class="tag">${r.mw.niveau}</span></h3>
   <div class="klein">${hm(db.start[ui.dp])}–${hm(db.start[ui.dp]+x.duur)} · ${(x.duur/60).toFixed(1).replace(".",",")} uur · ${Math.round(x.km)} km met de auto${kort}${ritTekst(ui.dag,ui.dp,r.mw.id)}</div>
   ${meldHtml(meldingen(ui.dag,r.mw.id))}
   ${x.stops.map((s,j)=>`<div class="stop"><span class="tijd">${hm(s.begin)}</span><div style="flex:1">
@@ -767,6 +773,9 @@ document.addEventListener("change",e=>{
   if(t.dataset.cao){const k=t.dataset.cao, v=t.type==="number"?Number(t.value):t.value;
     if(t.value!==""&&!(t.type==="number"&&v<0)){db.cao[k]=v; bewaar("Cao-regel aangepast: "+k);} }
   if(t.dataset.import&&t.files[0]){const soort=t.dataset.import; t.files[0].text().then(x=>{alert(importCsv(soort,x)); teken();});}
+  if(t.dataset.inzet&&t.value){const id=t.dataset.inzet, mw=+t.value, lijst=taken(ui.dag,ui.dp);
+    handmatig(r=>{let q=r.find(q=>q.mw===mw); if(!q) r.push(q={mw,ids:[]});
+      const tijd=i=>lijst.find(k=>k.id===i).tijd, pos=q.ids.findIndex(i=>tijd(i)>tijd(id)); q.ids.splice(pos<0?q.ids.length:pos,0,id);});}
   if(t.dataset.wissel!==undefined){const i=+t.dataset.wissel, nieuw=+t.value;
     const p=week(ui.dag).dagen[ui.dag][ui.dp], s=mwById(nieuw);
     if(!p.routes[i].seq.every(k=>mag({mw:s},k))){ alert("Deze route bevat verpleging: kies een verpleegkundige."); teken(); }
