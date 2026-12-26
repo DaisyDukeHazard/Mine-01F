@@ -71,7 +71,7 @@ const KLEUR = ["#0072b2","#d55e00","#009e73","#aa3377","#8a6d00","#444444","#56b
 const START = {o:420, a:1020};            // 07:00 en 17:00
 const NAAM = {o:"Ochtend", a:"Avond"};
 const BASIS = {x:5, y:4};                 // kantoor op de schematische kaart (km)
-/* Prestatiecodes wijkverpleging. Controleren tegen de actuele Vektis-lijst 065 vóór gebruik. */
+/* Prestatiecodes wijkverpleging. Gecontroleerd met Vektis-lijst 065 (update 29-09-2026). */
 const CODES = {
   "1000":{n:"Persoonlijke verzorging", vpk:false},
   "1001":{n:"Oproepbare verzorging", vpk:false},
@@ -427,7 +427,7 @@ function momentVelden(i,m){
   const aan=!!m; m=m||{dp:i?"a":"o",code:"1000",duur:20,tijd:i?1140:480,marge:30,dagen:[0,1,2,3,4,5,6]};
   return `<fieldset class="kaart"><legend><label><input type="checkbox" name="m${i}" ${aan?"checked":""}> Zorgmoment ${i+1}</label></legend>
   <div class="rij">${keuze("Dagdeel","dp"+i,[["o","Ochtend"],["a","Avond"]],m.dp)}${keuze("Zorgcode","code"+i,codeOpt,m.code)}</div>
-  <div class="rij">${veld("Voorkeurstijd","tijd"+i,hm(m.tijd),"time")}${veld("Marge ± min","marge"+i,m.marge,"number","min=0 max=180")}${veld("Zorgtijd min","duur"+i,m.duur,"number","min=5 max=180")}</div>${dagvak("dagen"+i,m.dagen)}</fieldset>`;
+  <div class="rij">${veld("Voorkeurstijd","tijd"+i,hm(m.tijd),"time")}${veld("Marge ± min","marge"+i,m.marge,"number","min=0 max=180")}${veld("Zorgtijd min","duur"+i,m.duur,"number","min=5 max=180 step=5")}</div>${dagvak("dagen"+i,m.dagen)}</fieldset>`;
 }
 function clForm(id){
   const c=clById(id)||{naam:"",adres:"",x:5,y:4,sleutel:"",bijz:"",vast:0,momenten:[{dp:"o",code:"1000",duur:20,tijd:480,marge:30,dagen:[0,1,2,3,4,5,6]}]};
@@ -456,7 +456,7 @@ function losForm(){
   form("Losse afspraak",
     `${keuze("Cliënt","cid",[[0,"— niet in het bestand —"],...db.clients.filter(c=>!c.einde||c.einde>=ui.dag).map(c=>[c.id,c.naam])],0)}
      <div class="rij">${veld("Naam (indien nieuw)","naam")}${veld("Adres (indien nieuw)","adres")}</div>
-     <div class="rij">${veld("Datum","dag",ui.dag,"date","required")}${veld("Tijd","tijd","14:00","time","required")}${veld("Zorgtijd min","duur",30,"number","min=5 max=180")}</div>
+     <div class="rij">${veld("Datum","dag",ui.dag,"date","required")}${veld("Tijd","tijd","14:00","time","required")}${veld("Zorgtijd min","duur",30,"number","min=5 max=180 step=5")}</div>
      <div class="rij">${keuze("Zorgcode","code",codeOpt,"1000")}${keuze("Medewerker","mw",[[0,"automatisch / later"],...db.staff.filter(s=>!s.uit).map(s=>[s.id,s.naam+" ("+s.niveau+")"])],0)}</div>`,
     f=>{
       const cid=+f.get("cid"), tijd=min(f.get("tijd")), mw=+f.get("mw"), code=f.get("code");
