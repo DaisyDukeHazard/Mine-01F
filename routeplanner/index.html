@@ -725,7 +725,7 @@ function uitvalBlok(){
 function schermKm(){
   const maand=ui.dag.slice(0,7), l=db.ritten.filter(x=>x.dag.startsWith(maand)).sort((a,b)=>a.dag.localeCompare(b.dag)||a.start-b.start);
   const per={}; l.filter(x=>x.eind!=null).forEach(x=>{const p=per[x.mw]=per[x.mw]||{naam:x.naam,n:0,zaak:0,eigen:0}; p.n++; p[x.auto]+=x.km;});
-  return `<div class="balk"><label>Maand <input type="month" id="kiesmaand" value="${maand}"></label><button data-a="csv">Exporteer naar Excel (CSV)</button></div>
+  return `<div class="balk"><label>Maand <input type="month" id="kiesmaand" value="${maand}"></label><button data-a="csv">Exporteer naar Excel (CSV)</button><button class="p" data-a="salaris">Gewerkt naar salaris</button></div>
   <h2>Totaal per medewerker</h2><div class="tabel"><table><tr><th>Naam</th><th>Routes</th><th>Km ${esc(autoNaam("zaak"))}</th><th>Km eigen auto</th></tr>
   ${Object.values(per).map(p=>`<tr><td>${esc(p.naam)}</td><td>${p.n}</td><td>${p.zaak}</td><td><b>${p.eigen}</b></td></tr>`).join("")||"<tr><td colspan=4>Nog geen afgemelde routes in deze maand.</td></tr>"}</table></div>
   <h2>Vergoeding eigen auto (cao, incl. rit naar huis)</h2><div class="tabel"><table><tr><th>Naam</th><th>Km</th><th>Netto in euro</th></tr>
@@ -744,6 +744,26 @@ function csv(){
   a.href=URL.createObjectURL(new Blob(["\ufeff"+rijen.map(r=>r.map(veilig).join(";")).join("\r\n")],{type:"text/csv"}));
   a.download="kilometers-"+maand+".csv"; a.click(); URL.revokeObjectURL(a.href);
 }
+/* ---------- maandbestand voor salarisadministratie en boekhouding (zonder cliëntgegevens) ---------- */
+function salarisRijen(maand){
+  const ort=ortRegels(maand,"af"), verg=Object.fromEntries(vergoeding(maand).map(p=>[p.naam,p]));
+  const dagen=[]; for(let d=maand+"-01";d.startsWith(maand);d=plus(d,1)) dagen.push(d);
+  return db.staff.filter(s=>s.in<=dagen.at(-1)&&(!s.uit||s.uit>=dagen[0])).map(s=>{
+    const ritten=db.ritten.filter(x=>x.mw===s.id&&x.dag.startsWith(maand));
+    const gewerkt=ritten.filter(x=>x.eind!=null).reduce((n,x)=>n+x.eind-(x.werkStart??x.start),0);
+    const werkdag=d=>s.dagen.includes(dagNr(d))&&d>=s.in&&(!s.uit||d<=s.uit);
+    const ziek=dagen.filter(d=>s.ziek.includes(d)&&werkdag(d)).length, vrij=dagen.filter(d=>opVerlof(s,d)&&!s.ziek.includes(d)&&werkdag(d)).length;
+    const gemist=db.uitval.filter(u=>u.mw===s.id&&u.dag.startsWith(maand)&&!s.ziek.includes(u.dag)).reduce((n,u)=>n+u.gemist,0);
+    const v=verg[s.naam];
+    return [s.naam,maand,s.uren,uren2(gewerkt),...PCT.map(p=>uren2(ort.filter(x=>x.mw===s.id&&x.pct===p).reduce((n,x)=>n+x.tot-x.van,0))),
+      ziek,uren2(ziek*s.uren/s.dagen.length*60+gemist),vrij,uren2(vrij*s.uren/s.dagen.length*60),
+      v?v.km:0,v?v.euro.toLocaleString("nl-NL",{minimumFractionDigits:2,maximumFractionDigits:2}):"0,00",ritten.filter(x=>x.eind==null).length];
+  });
+}
+const salarisCsv=()=>{ const maand=ui.dag.slice(0,7), rijen=salarisRijen(maand), open=rijen.reduce((n,r)=>n+r.at(-1),0);
+  if(open&&!confirm(open+" route(s) zijn nog niet afgemeld en tellen niet mee. Toch exporteren?")) return;
+  download("salaris-"+maand+".csv",[["Naam","Maand","Contracturen per week","Gewerkte uren (afgemeld)",...PCT.map(p=>"ORT "+p+"%"),"Dagen ziek of spoed","Uren ziek of spoed","Dagen verlof","Uren verlof","Km eigen auto","Vergoeding eigen auto (euro)","Niet afgemelde routes"],...rijen]);
+  logboek("Salarisbestand gemaakt: "+maand); try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){} };
 function achtervangBlok(ma){
   const w=week(ma); let n=0, m=0;
   for(let i=0;i<7;i++) for(const dp of ["o","a"]) for(const r of w.dagen[plus(ma,i)][dp].routes)
@@ -791,7 +811,7 @@ function schermOrt(){
   l.forEach(x=>{const p=per[x.mw]=per[x.mw]||{naam:x.naam}; p[x.pct]=(p[x.pct]||0)+x.tot-x.van;});
   return `<div class="balk"><label>Maand <input type="month" id="kiesmaand" value="${maand}"></label>
     <label>Bron <select id="kiesbron"><option value="plan">planning (vooruitblik)</option><option value="af" ${bron==="af"?"selected":""}>afgemelde routes (voor salaris)</option></select></label>
-    <button data-a="ortcsv">Exporteer voor salaris (CSV)</button></div>
+    <button data-a="ortcsv">ORT per regel (CSV)</button><button class="p" data-a="salaris">Gewerkt naar salaris</button></div>
   <h2>ORT-uren per medewerker</h2><div class="tabel"><table><tr><th>Naam</th>${PCT.map(p=>`<th>${p}%</th>`).join("")}</tr>
   ${Object.values(per).map(p=>`<tr><td>${esc(p.naam)}</td>${PCT.map(n=>`<td>${p[n]?uren2(p[n]):""}</td>`).join("")}</tr>`).join("")||"<tr><td colspan=6>Geen ORT-uren gevonden.</td></tr>"}</table></div>
   <p class="klein">Volgens cao VVT art. 4.4, inclusief zon- en feestdagen en de avond van 24 en 31 december. Woon-werktijd telt niet mee.</p>`;
@@ -894,7 +914,7 @@ function schermHelp(){
   blok("Personeel",["Ga naar Personeel en kies In dienst, Wijzig of Uit dienst.","Zet Achtervang aan voor wie alleen gaten vult.","Meld ziekte bij de gekozen datum: de routes worden opnieuw berekend."])+
   blok("Planning",["Kies datum en ochtend of avond.","Controleer rode meldingen en 'Niet ingepland'.","Verschuif bezoeken met de pijlen, of kies een andere route of medewerker.","Zorgplicht gaat voor, behalve bij een calamiteit zoals overlijden of ziekte: dan is de medewerker direct vrij en neemt een collega het over. Een bezoek vervalt nooit door een melding. Geel is let op, rood is een echt probleem dat je oplost of vastlegt. Wettelijke grenzen blijven gelden."])+
   blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers.","Kom je niet binnen of wil de cliënt geen zorg: druk bij de cliënt op Niet binnen / geen zorg gewenst. Bij gevaar 112 en blijf.","Bij ziekte of spoed schakel je altijd met de leiding, zelf of via iemand anders.","Word je ziek onderweg: druk op Ziek melden. Wil je een dag niet werken: ruil eerst (Dienst ruilen), anders Vrij vragen.","Bij ruilen moet je collega ook akkoord geven; tot dan geldt het rooster.","Geef je dagen en uren door bij Mijn beschikbaarheid.","Is aanbellen of toegang anders: druk bij de cliënt op Aanbellen / toegang wijzigen.","Storing aan een auto van de zaak: druk op Storing auto melden en kies het kenteken. Onveilig? Bel meteen.","Past de zorgtijd niet: druk bij de cliënt op Zorgtijd past niet. De planning verandert pas als beheer dat doet."])+
-  blok("Beheer per maand",["Ga naar Logboek voor een uitdraai van alle aanpassingen per gebruiker.","Ga naar Kilometers, controleer en exporteer.","Loop de verwijderlijst na bij Privacy (AVG).","Controleer of de cao-regels nog geldig zijn."]);
+  blok("Beheer per maand",["Ga naar Logboek voor een uitdraai van alle aanpassingen per gebruiker.","Ga naar Kilometers, controleer en exporteer.","Druk op Gewerkt naar salaris voor het maandbestand (salaris en boekhouding).","Loop de verwijderlijst na bij Privacy (AVG).","Controleer of de cao-regels nog geldig zijn."]);
 }
 function verlopen(){
   const c=db.clients.filter(c=>c.einde).map(c=>({soort:"c",id:c.id,naam:c.naam,weg:plusMaanden(c.einde,db.bewaar.client)}));
@@ -1389,6 +1409,7 @@ const ACT={
   csv:csv,
   export:exportCsv,
   ortcsv:ortCsv,
+  salaris:salarisCsv,
   ritweg:v=>{db.ritten=db.ritten.filter(x=>x.id!==+v); bewaar("Afmelding route heropend");},
   opnieuw:()=>{delete db.hand[ui.dag+ui.dp]; bewaar("Route opnieuw berekend "+nl(ui.dag));},
   schuif:v=>{const [i,j,s]=v.split(",").map(Number); handmatig(r=>{const a=r[i].ids; if(a[j+s]===undefined) return; [a[j],a[j+s]]=[a[j+s],a[j]];});},
