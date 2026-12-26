@@ -156,7 +156,8 @@ db.aanvraag=db.aanvraag||[];          // verlofaanvragen van medewerkers
 db.besch=db.besch||[];                // doorgegeven beschikbaarheid
 db.buiten=db.buiten||[];              // zorgverlener kan niet naar binnen
 db.spoed=db.spoed||[];                // spoedmeldingen: overlijden, ziekte, calamiteit
-db.tel=db.tel||{B:"",C:""};           // telefoonnummers van de leiding
+db.tel=db.tel||{B:"",C:""};
+db.onsUrl=db.onsUrl||"";              // webadres van Ons Medicatie; de routeapp bewaart zelf niets medisch           // telefoonnummers van de leiding
 db.autos=db.autos||[{id:1,kenteken:"DEMO-01",actief:true},{id:2,kenteken:"DEMO-02",actief:true},{id:3,kenteken:"DEMO-03",actief:true}];
 let cache={};
 /* Automatisch opschonen bij openen. Fiscaal: hele kalenderjaren na het jaar van de gegevens. */
@@ -563,6 +564,7 @@ function schermCl(){
 function schermMw(){
   const actief=db.staff.filter(s=>!s.uit||s.uit>=vandaag).length;
   return `<div class="balk"><button class="p" data-a="mwform" data-v="0">+ In dienst</button><span class="klein">${actief} van maximaal 20 medewerkers</span></div>
+  <div class="kaart"><h3>Koppeling met Ons</h3><label class="veld">Webadres van Ons Medicatie (begint met https://)<input type="url" id="onsurl" value="${esc(db.onsUrl)}" maxlength="200"></label></div>
   <div class="kaart"><h3>Telefoon leiding (voor spoed)</h3><div class="rij">${LEIDING.map(([k,n])=>`<label class="veld">${n}<input type="tel" data-tel="${k}" value="${esc(db.tel[k])}" maxlength="20"></label>`).join("")}</div></div>
   <div class="tabel"><table><tr><th>Naam</th><th>Niveau</th><th>Uren/week</th><th>Werkdagen</th><th>Dienst</th><th></th></tr>
   ${db.staff.map(s=>`<tr><td><b>${esc(s.naam)}</b>${s.tel?"<br>📞 "+telLink(s.tel,esc(s.tel)):""}${s.cp?.tel?`<br><span class="klein">Bij nood: ${esc(s.cp.naam)}${s.cp.rol?" ("+esc(s.cp.rol)+")":""} ${telLink(s.cp.tel,esc(s.cp.tel))}</span>`:""}${s.achtervang?' <span class="tag">achtervang</span>':""}${s.uit?`<br><span class="laat">uit dienst ${nl(s.uit)}</span>`:""}</td><td>${s.niveau}</td><td>${s.uren}</td><td>${s.dagen.map(d=>DAGEN[d]).join(" ")}</td><td>${s.dienst}</td>
@@ -937,7 +939,7 @@ function schermApp(){
     <span class="tag">${regCode(s.k.code)}</span>${regNaam(s.k.code)} (${s.k.duur} min)${losTag(s.k)}${s.k.cid?cpRegel(s.k.cid):""}${nogControle(s.k.cid)&&!s.k.los?`<div class="waarsch">Zorg nog niet gecontroleerd. ${nogControle(s.k.cid).oud?"Eerder: "+esc(nogControle(s.k.cid).oud.join("; ")):"Nieuwe cliënt"}. Twijfel je? Bel eerst.</div>`:""}
     ${s.k.bijz?`<div class="laat">⚠ ${esc(s.k.bijz)}</div>`:""}
     ${s.k.sleutel?(ui.open[s.k.id]?`<div>🔑 ${esc(s.k.sleutel)}</div>`:`<div><button data-a="sleutel" data-v="${s.k.id}">🔑 Toon toegang</button></div>`):""}
-    ${s.k.cid?`<div><button data-a="toegang" data-v="${s.k.cid}">✎ Aanbellen / toegang wijzigen</button></div><div><button class="r" data-a="buiten" data-v="${s.k.cid}">Niet binnen / geen zorg gewenst</button></div>`:""}
+    ${s.k.cid?`<div><button data-a="toegang" data-v="${s.k.cid}">✎ Aanbellen / toegang wijzigen</button></div><div><button class="r" data-a="buiten" data-v="${s.k.cid}">Niet binnen / geen zorg gewenst</button></div><div>${db.onsUrl?`<a href="${esc(db.onsUrl)}" target="_blank" rel="noopener noreferrer">💊 Medicatie in Ons</a>`:`<button data-a="onsleeg">💊 Medicatie in Ons</button>`}</div>`:""}
     <div>${gemeld(s.k)?"✔ Signaal zorgtijd gegeven":`<button data-a="tijdsig" data-v="${s.k.id}">⏱ Zorgtijd past niet</button>`}</div></div>`).join("")+
     appKnop(m.dp)).join("")}
   ${extra.map(l=>`<div class="kaart"><div class="tijd">${hm(l.tijd)}</div><b>${esc(clById(l.cid)?.naam||l.naam)}</b><br>${esc(clById(l.cid)?.adres||l.adres)}<br>Losse afspraak · ${regCode(l.code)} (${l.duur} min)${l.cid?cpRegel(l.cid):""}</div>`).join("")}
@@ -1400,6 +1402,7 @@ const ACT={
   vrijgeven:()=>{ if(confirm("Rooster van deze 4 weken vrijgeven? Ook geruilde diensten kunnen dan verschuiven.")) roosterVast(false); },
   ruil:ruilForm,
   spoed:spoedForm,
+  onsleeg:()=>alert("Nog geen adres van Ons ingevuld. Dat doet beheer bij Personeel."),
   buiten:v=>buitenForm(+v),
   buitenok:v=>{const x=db.buiten.find(x=>x.id===+v); if(!x) return; x.klaar=beheerder()+" "+vandaag; bewaar("Niet naar binnen opgelost: "+x.naam);},
   spoedok:v=>{const x=db.spoed.find(x=>x.id===+v); if(!x) return; x.klaar=beheerder()+" "+vandaag; bewaar("Spoedmelding, contact bevestigd door leiding: "+mwById(x.mw).naam);},
@@ -1438,6 +1441,8 @@ document.addEventListener("change",e=>{
   if(t.id==="kiesdag"&&t.value){ui.dag=t.value; teken();}
   if(["logwie","logvan","logtot"].includes(t.id)){ui.log[t.id.slice(3)]=t.value; teken();}
   if(t.id==="loginzage"){ui.log.inzage=t.checked; teken();}
+  if(t.id==="onsurl"){ const u=t.value.trim();
+    if(u&&!/^https:\/\/[^\s]+$/i.test(u)) alert("Het adres moet beginnen met https://"); else { db.onsUrl=u; bewaar("Webadres Ons aangepast"); } teken(); }
   if(t.dataset.tel){db.tel[t.dataset.tel]=t.value.trim(); bewaar("Telefoonnummer leiding aangepast"); teken();}
   if(t.id==="kiesmw"){ui.mw=+t.value; ui.open={}; teken();}
   if(t.id==="kiesreg"){db.reg=t.value; bewaar("Registratie: "+(t.value==="int"?"integrale code 1031":"losse codes")); teken();}
