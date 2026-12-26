@@ -149,6 +149,11 @@ db.uitval=db.uitval||[];              // ziekmeldingen tijdens een route
 db.tijdsig=db.tijdsig||[];            // zorgtijd past niet
 db.toegang=db.toegang||[];            // door medewerker gewijzigde aanbel-/toegangsafspraken
 db.storing=db.storing||[];            // storingen aan auto's van de zaak
+db.vast=db.vast||{};                  // vastgesteld rooster: wie werkt per dag en dagdeel
+db.ruil=db.ruil||[];                  // ruilverzoeken tussen collega's
+db.aanvraag=db.aanvraag||[];          // verlofaanvragen van medewerkers
+db.besch=db.besch||[];                // doorgegeven beschikbaarheid
+db.spoed=db.spoed||[];                // spoedmeldingen: overlijden, ziekte, calamiteit
 db.autos=db.autos||[{id:1,kenteken:"DEMO-01",actief:true},{id:2,kenteken:"DEMO-02",actief:true},{id:3,kenteken:"DEMO-03",actief:true}];
 let cache={};
 /* Automatisch opschonen bij openen. Fiscaal: hele kalenderjaren na het jaar van de gegevens. */
@@ -160,6 +165,13 @@ function opschonen(){
   db.uitval=db.uitval.filter(u=>u.dag>=grensM);                  // ziekmeldingen
   db.tijdsig=db.tijdsig.filter(t=>t.dag>=grensC);
   db.toegang=db.toegang.filter(t=>!t.klaar||t.dag>=grensC);
+  db.ruil=db.ruil.filter(t=>t.dag>=grensC);
+  db.spoed=db.spoed.filter(t=>t.tot>=grensM);
+  db.aanvraag=db.aanvraag.filter(t=>t.tot>=grensM);
+  db.besch=db.besch.filter(t=>!t.klaar||t.dag>=grensM);
+  Object.keys(db.vast).forEach(k=>{ if(k.slice(0,10)<grensM) delete db.vast[k]; });
+  // verlof: zonder schriftelijk bezwaar binnen 2 weken geldt de aanvraag als goedgekeurd
+  db.aanvraag.filter(a=>!a.klaar&&vandaag>plus(a.dag,14)).forEach(a=>keurVerlof(a,"automatisch na 2 weken"));
   db.storing=db.storing.filter(t=>!t.klaar||t.dag>=grensM);
   db.staff.forEach(s=>s.ziek=s.ziek.filter(d=>d>=grensM));
 }
@@ -304,6 +316,17 @@ function bouw(dag,dp,uren,bezet,saldo,we={}){
     }
     const rest=lijst.filter(k=>!gehad.has(k.id)).filter(k=>!voegIn(routes,k,dp));
     return {routes:[...routes,...vastRoutes],rest,hand:true};
+  }
+  const vast=db.vast[dag+dp];
+  if(vast){
+    const ploeg=vast.map(mwById).filter(q=>q&&inzetbaar(dag,dp).includes(q));
+    const reserve=pool.filter(q=>!ploeg.includes(q));
+    if(ploeg.length<vast.length&&reserve.length) ploeg.push(reserve.shift());      // uitval vervangen
+    const maakVast=()=>{ const routes=ploeg.map(mw=>({mw,seq:[]})), rest=lijst.filter(k=>!voegIn(routes,k,dp)); verbeter(routes,dp); return {routes:routes.filter(r=>r.seq.length),rest,vast:true}; };
+    let res=maakVast();
+    while((res.rest.length||!ploeg.length)&&reserve.length){ ploeg.push(reserve.shift()); res=maakVast(); }
+    res.routes=[...res.routes,...vastRoutes];
+    return res;
   }
   // probeer een paar aantallen routes en kies het beste resultaat
   const score=p=>p.rest.length*1e6+p.routes.reduce((s,r)=>{const x=reken(r.seq,dp,r.mw);
@@ -476,6 +499,8 @@ function schermPlan(){
   ${p.rest.length?`<div class="waarsch"><b>Nog niet toegewezen (${p.rest.length}):</b> niemand met dit rooster en deze bevoegdheid. Wijs toch iemand toe.
   ${p.rest.map(k=>`<div class="stop"><span style="flex:1">${hm(k.tijd)} ${esc(k.naam)}</span><select data-inzet="${k.id}" aria-label="Toewijzen"><option value="">toewijzen aan…</option>${inzetbaar(ui.dag,ui.dp).filter(q=>mag({mw:q},k)).map(q=>`<option value="${q.id}">${esc(q.naam)}${buitenRooster(q,ui.dag,ui.dp)?" (buiten rooster)":""}</option>`).join("")}</select></div>`).join("")}</div>`:""}
   ${ui.dag<db.cao.van||ui.dag>db.cao.tot?`<div class="letop">${esc(db.cao.naam)} geldt van ${nl(db.cao.van)} tot en met ${nl(db.cao.tot)}. Werk de cao-regels bij.</div>`:""}
+  ${spoedBlok()}
+  ${aanvraagBlok()}
   ${beheerSignalen(ui.dag)}
   ${uitvalBlok()}
   ${controleBlok()}
@@ -539,15 +564,16 @@ function verlofForm(id){
 /* ---------- rooster 4 weken vooruit ---------- */
 function roosterRegels(){
   const start=plus(ui.dag,-dagNr(ui.dag)), dagen=Array.from({length:28},(_,i)=>plus(start,i));
-  const cel=(s,d)=>opVerlof(s,d)?"verlof":s.ziek.includes(d)?"ziek":["o","a"].filter(dp=>week(plus(d,-dagNr(d))).dagen[d][dp].routes.some(r=>r.mw.id===s.id)).map(dp=>dp==="o"?"O":"A").join("+");
+  const cel=(s,d)=>opVerlof(s,d)?"verlof":s.ziek.includes(d)?"ziek/spoed":["o","a"].filter(dp=>week(plus(d,-dagNr(d))).dagen[d][dp].routes.some(r=>r.mw.id===s.id)).map(dp=>dp==="o"?"O":"A").join("+");
   return {dagen, rijen:db.staff.filter(s=>!s.uit||s.uit>=start).map(s=>({naam:s.naam,cellen:dagen.map(d=>cel(s,d))}))};
 }
 function schermRooster(){
   const {dagen,rijen}=roosterRegels();
-  return `<div class="balk"><button data-a="weken" data-v="-28">‹ 4 weken terug</button><button data-a="weken" data-v="28">4 weken verder ›</button><button data-a="roostercsv">Exporteer rooster (CSV)</button></div>
+  return `<div class="balk"><button data-a="weken" data-v="-28">‹ 4 weken terug</button><button data-a="weken" data-v="28">4 weken verder ›</button><button data-a="roostercsv">Exporteer rooster (CSV)</button><button class="p" data-a="vastzet">Rooster vaststellen (4 weken)</button><button data-a="vrijgeven">Vrijgeven</button></div>
+  <p class="klein">${[0,7,14,21].filter(a=>db.vast[dagen[a]+"o"]).length} van deze 4 weken vastgesteld. Vastgesteld blijft staan; alleen bij ziekte, verlof of te weinig mensen komt er iemand bij (zorgplicht).</p>
   ${[0,7,14,21].map(a=>`<h2>Week van ${nl(dagen[a])}</h2><div class="tabel"><table><tr><th>Naam</th>${dagen.slice(a,a+7).map((d,i)=>`<th>${DAGEN[i]} ${nl(d).slice(0,5)}</th>`).join("")}</tr>
   ${rijen.map(r=>`<tr><td>${esc(r.naam)}</td>${r.cellen.slice(a,a+7).map(c=>`<td>${c}</td>`).join("")}</tr>`).join("")}</table></div>`).join("")}
-  <p class="klein">O = ochtendroute, A = avondroute. Dit is een voorlopig rooster: het schuift mee als cliënten, verlof of ziekte veranderen.</p>`;
+  <p class="klein">O = ochtendroute, A = avondroute. Een niet vastgestelde week is voorlopig en schuift mee als cliënten, verlof of ziekte veranderen.</p>`;
 }
 const roosterCsv=()=>{const {dagen,rijen}=roosterRegels(); download("rooster-"+dagen[0]+".csv",[["Naam",...dagen.map(nl)],...rijen.map(r=>[r.naam,...r.cellen])]);};
 function schermWeek(){
@@ -806,8 +832,8 @@ function schermHelp(){
   return `<h2>Handleiding</h2>`+
   blok("Nieuwe cliënt",["Ga naar Cliënten en kies Intake.","Vul per zorgmoment dagdeel, zorgcode, voorkeurstijd, marge, zorgtijd en dagen in.","Noteer alleen de toegangsinformatie die nodig is.","Stopt de zorg, kies dan Einde zorg."])+
   blok("Personeel",["Ga naar Personeel en kies In dienst, Wijzig of Uit dienst.","Zet Achtervang aan voor wie alleen gaten vult.","Meld ziekte bij de gekozen datum: de routes worden opnieuw berekend."])+
-  blok("Planning",["Kies datum en ochtend of avond.","Controleer rode meldingen en 'Niet ingepland'.","Verschuif bezoeken met de pijlen, of kies een andere route of medewerker.","Zorgplicht gaat voor: een bezoek vervalt nooit door een melding. Geel is let op, rood is een echt probleem dat je oplost of vastlegt. Wettelijke grenzen blijven gelden."])+
-  blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers.","Word je ziek onderweg: druk op Ziek melden en bel ook even. Is aanbellen of toegang anders: druk bij de cliënt op Aanbellen / toegang wijzigen.","Storing aan een auto van de zaak: druk op Storing auto melden en kies het kenteken. Onveilig? Bel meteen.","Past de zorgtijd niet: druk bij de cliënt op Zorgtijd past niet. De planning verandert pas als beheer dat doet."])+
+  blok("Planning",["Kies datum en ochtend of avond.","Controleer rode meldingen en 'Niet ingepland'.","Verschuif bezoeken met de pijlen, of kies een andere route of medewerker.","Zorgplicht gaat voor, behalve bij een calamiteit zoals overlijden of ziekte: dan is de medewerker direct vrij en neemt een collega het over. Een bezoek vervalt nooit door een melding. Geel is let op, rood is een echt probleem dat je oplost of vastlegt. Wettelijke grenzen blijven gelden."])+
+  blok("Medewerker",["Bekijk je route van de dag.","Druk op Start route en kies de auto.","Druk bij vertrek van het laatste adres op Einde route en controleer de kilometers.","Word je ziek onderweg: druk op Ziek melden en bel ook even. Wil je een dag niet werken: ruil eerst (Dienst ruilen), anders Vrij vragen.","Bij ruilen moet je collega ook akkoord geven; tot dan geldt het rooster.","Geef je dagen en uren door bij Mijn beschikbaarheid.","Is aanbellen of toegang anders: druk bij de cliënt op Aanbellen / toegang wijzigen.","Storing aan een auto van de zaak: druk op Storing auto melden en kies het kenteken. Onveilig? Bel meteen.","Past de zorgtijd niet: druk bij de cliënt op Zorgtijd past niet. De planning verandert pas als beheer dat doet."])+
   blok("Beheer per maand",["Ga naar Logboek voor een uitdraai van alle aanpassingen per gebruiker.","Ga naar Kilometers, controleer en exporteer.","Loop de verwijderlijst na bij Privacy (AVG).","Controleer of de cao-regels nog geldig zijn."]);
 }
 function verlopen(){
@@ -867,7 +893,8 @@ function schermApp(){
     appKnop(m.dp)).join("")}
   ${extra.map(l=>`<div class="kaart"><div class="tijd">${hm(l.tijd)}</div><b>${esc(clById(l.cid)?.naam||l.naam)}</b><br>${esc(clById(l.cid)?.adres||l.adres)}<br>Losse afspraak · ${regCode(l.code)} (${l.duur} min)</div>`).join("")}
   ${!mijn.length&&!extra.length?"<p>Geen route op deze dag.</p>":""}
-  <p><button style="width:100%" data-a="storing">🚗 Storing auto melden</button></p></div></div>`;
+  <p><button style="width:100%" data-a="storing">🚗 Storing auto melden</button></p>
+  ${appZelf()}</div></div>`;
 }
 
 /* ---------- formulieren ---------- */
@@ -1033,6 +1060,156 @@ function schermLog(){
   ${l.slice(0,500).map(x=>`<tr><td>${esc(logTijd(x))}</td><td>${esc(x.wie)}</td><td>${esc(x.wat)}</td></tr>`).join("")}</table></div>`;
 }
 const logCsv=()=>download("logboek-"+(ui.log.wie||"allen").replace(/[^\w-]+/g,"_")+"-"+vandaag+".csv",[["Tijdstip","Gebruiker","Aanpassing"],...logRegels().map(x=>[logTijd(x),x.wie,x.wat])]);
+/* ---------- vaststellen, ruilen, verlof, beschikbaarheid ---------- */
+const wie=(dag,dp)=>week(dag).dagen[dag][dp].routes.map(r=>r.mw.id);
+const dagdeel=(dag,dp)=>`${DAGEN[dagNr(dag)]} ${nl(dag).slice(0,5)} ${NAAM[dp].toLowerCase()}`;
+function zetVast(dag){                       // legt de hele week vast zoals die nu is
+  const ma=plus(dag,-dagNr(dag)), nu={};
+  for(let i=0;i<7;i++) for(const dp of ["o","a"]) { const d=plus(ma,i); if(!db.vast[d+dp]) nu[d+dp]=wie(d,dp); }
+  Object.assign(db.vast,nu); cache={};
+}
+function roosterVast(aan){
+  const start=plus(ui.dag,-dagNr(ui.dag));
+  for(let w=0;w<4;w++){ const ma=plus(start,7*w);
+    if(aan) zetVast(ma); else for(let i=0;i<7;i++) for(const dp of ["o","a"]) delete db.vast[plus(ma,i)+dp]; }
+  bewaar((aan?"Rooster vastgesteld: 4 weken vanaf ":"Rooster vrijgegeven: 4 weken vanaf ")+nl(start));
+}
+const komende=id=>{ const uit=[];            // eigen diensten in de komende 4 weken
+  for(let i=0;i<28;i++){ const d=plus(ui.dag,i); if(d<vandaag) continue; for(const dp of ["o","a"]) if(wie(d,dp).includes(id)) uit.push({dag:d,dp}); }
+  return uit; };
+function ruilFout(t){                        // zorg moet gedekt en bevoegd blijven
+  const a=mwById(t.van), b=mwById(t.naar);
+  if(!a||!b) return "Medewerker bestaat niet meer.";
+  if(t.dag<vandaag||(t.dag2&&t.dag2<vandaag)) return "Deze dienst is al voorbij.";
+  const kan=(dag,dp,weg,erbij,ookTerug)=>{
+    const r=week(dag).dagen[dag][dp].routes.find(r=>r.mw.id===weg.id);
+    if(!r) return `${weg.naam} heeft ${dagdeel(dag,dp)} geen dienst meer.`;
+    if(wie(dag,dp).includes(erbij.id)&&!ookTerug) return `${erbij.naam} werkt dan al.`;
+    if(!inzetbaar(dag,dp).includes(erbij)) return `${erbij.naam} is dan niet beschikbaar.`;
+    if(!r.seq.every(k=>mag({mw:erbij},k))) return `Deze route vraagt een verpleegkundige.`;
+    return "";
+  };
+  const zelfde=t.dag2===t.dag&&t.dp2===t.dp;
+  return kan(t.dag,t.dp,a,b,zelfde)||(t.dag2?kan(t.dag2,t.dp2,b,a,zelfde):"");
+}
+function voerRuilUit(t){
+  const zet=(dag,dp,weg,erbij)=>{ zetVast(dag);
+    db.vast[dag+dp]=db.vast[dag+dp].map(i=>i===weg?erbij:i===erbij?weg:i);
+    if(!db.vast[dag+dp].includes(erbij)) db.vast[dag+dp].push(erbij);
+    (db.hand[dag+dp]||[]).forEach(r=>{ if(r.mw===weg) r.mw=erbij; else if(r.mw===erbij) r.mw=weg; });
+    cache={}; };
+  zetVast(t.dag); if(t.dag2) zetVast(t.dag2);
+  zet(t.dag,t.dp,t.van,t.naar);
+  if(t.dag2&&!(t.dag2===t.dag&&t.dp2===t.dp)) zet(t.dag2,t.dp2,t.naar,t.van);
+}
+const ruilTekst=t=>`${mwById(t.van)?.naam} geeft ${dagdeel(t.dag,t.dp)} aan ${mwById(t.naar)?.naam}`+(t.dag2?` en krijgt ${dagdeel(t.dag2,t.dp2)}`:" (niets terug)");
+function ruilForm(){
+  const eigen=komende(ui.mw);
+  if(!eigen.length) return alert("Je hebt geen diensten in de komende 4 weken.");
+  const doelen=db.staff.filter(s=>s.id!==ui.mw&&(!s.uit||s.uit>=vandaag)).flatMap(c=>[[c.id+"||",c.naam+": neemt over, niets terug"],
+    ...komende(c.id).map(x=>[c.id+"|"+x.dag+"|"+x.dp,c.naam+": ruilen met "+dagdeel(x.dag,x.dp)])]);
+  form("Dienst ruilen",
+    `${keuze("Mijn dienst","mijn",eigen.map(x=>[x.dag+"|"+x.dp,dagdeel(x.dag,x.dp)]))}${keuze("Met wie","doel",doelen)}
+     <p class="klein">Met Opslaan geef jij akkoord. Pas na akkoord van je collega verandert het rooster. Tot dan werk je volgens het huidige rooster.</p>`,
+    f=>{
+      const [dag,dp]=f.get("mijn").split("|"), [naar,dag2,dp2]=f.get("doel").split("|");
+      const t={id:db.nid++,van:ui.mw,naar:+naar,dag,dp,dag2,dp2,status:"open",gevraagd:vandaag};
+      const fout=ruilFout(t); if(fout) return fout;
+      if(db.ruil.some(x=>x.status==="open"&&x.van===t.van&&x.dag===dag&&x.dp===dp&&x.naar===t.naar)) return "Dit verzoek staat al open.";
+      db.ruil.push(t); bewaar("Ruilverzoek (akkoord aanvrager): "+ruilTekst(t));
+    });
+}
+function ruilAntwoord(id,hoe){
+  const t=db.ruil.find(t=>t.id===id); if(!t||t.status!=="open") return;
+  if(hoe==="ja"){ if(ui.mw!==t.naar) return; const fout=ruilFout(t); if(fout) return alert("Ruilen kan niet: "+fout); voerRuilUit(t); t.status="akkoord"; bewaar("Ruil akkoord, rooster aangepast: "+ruilTekst(t)); }
+  else { if(hoe==="nee"?ui.mw!==t.naar:ui.mw!==t.van) return; t.status=hoe==="nee"?"geweigerd":"ingetrokken"; bewaar("Ruil "+t.status+": "+ruilTekst(t)); }
+}
+function verlofVraag(){
+  form("Vrij vragen",
+    `<p class="klein">Probeer eerst te ruilen met een collega. Spoed? Gebruik de knop "Spoed: ik kan niet werken".</p>
+     <div class="rij">${veld("Vrij van","van",ui.dag<vandaag?vandaag:ui.dag,"date",`required min="${vandaag}"`)}${veld("t/m","tot","","date",`min="${vandaag}"`)}</div>
+     <p class="klein">Geen reden of medische gegevens nodig. Tot de beslissing werk je volgens het rooster.</p>`,
+    f=>{
+      const van=f.get("van"), tot=f.get("tot")||van;
+      if(tot<van) return "De einddatum ligt vóór de begindatum.";
+      db.aanvraag.push({id:db.nid++,mw:ui.mw,van,tot,dag:vandaag,klaar:"",uitkomst:""});
+      bewaar("Verlof aangevraagd: "+nl(van)+" t/m "+nl(tot));
+    });
+}
+function keurVerlof(a,door){
+  const s=mwById(a.mw); if(!s) return;
+  (s.verlof=s.verlof||[]).push({van:a.van,tot:a.tot});
+  a.klaar=door; a.uitkomst="goedgekeurd";
+  for(let d=a.van;d<=a.tot;d=plus(d,1)){ delete db.hand[d+"o"]; delete db.hand[d+"a"]; }
+  cache={};
+}
+function verlofWeiger(id){
+  const a=db.aanvraag.find(a=>a.id===id); if(!a||a.klaar) return;
+  form("Verlof weigeren: "+esc(mwById(a.mw).naam),
+    `<p class="klein">Weigeren mag alleen bij een zwaarwegend bedrijfsbelang, zoals de zorg niet kunnen leveren. De medewerker krijgt deze reden schriftelijk (in een werkversie ook per bericht).</p>${veld("Reden","reden","","text",'required maxlength="200"')}`,
+    f=>{ const reden=f.get("reden").trim(); if(!reden) return "Vul een reden in.";
+      a.klaar=beheerder(); a.uitkomst="geweigerd: "+reden; bewaar("Verlof geweigerd: "+mwById(a.mw).naam+" "+nl(a.van)+" t/m "+nl(a.tot)); });
+}
+function beschForm(){
+  const s=mwById(ui.mw);
+  form("Mijn beschikbaarheid",
+    `<div class="veld">Beschikbare dagen${dagvak("dagen",s.dagen)}</div>
+     <div class="rij">${veld("Uren per week in dienst","uren",s.uren,"number","min=1 max=40 step=0.5 required")}${keuze("Dienst","dienst",[["beide","ochtend en avond"],["ochtend","alleen ochtend"],["avond","alleen avond"]],s.dienst)}</div>
+     <p class="klein">Beheer keurt dit goed. Tot dan geldt wat nu vastligt. Een vastgesteld rooster verandert hierdoor niet.</p>`,
+    f=>{
+      const dagen=f.getAll("dagen").map(Number); if(!dagen.length) return "Kies minstens één dag.";
+      db.besch=db.besch.filter(b=>b.klaar||b.mw!==s.id);
+      db.besch.push({id:db.nid++,mw:s.id,dagen,uren:+f.get("uren"),dienst:f.get("dienst"),dag:vandaag,klaar:""});
+      bewaar("Beschikbaarheid doorgegeven: "+dagen.map(d=>DAGEN[d]).join(" ")+", "+f.get("uren")+" uur, "+f.get("dienst"));
+    });
+}
+const beschTekst=b=>`${b.dagen.map(d=>DAGEN[d]).join(" ")} · ${b.uren} uur · ${b.dienst}`;
+function aanvraagBlok(){
+  const v=db.aanvraag.filter(a=>!a.klaar&&mwById(a.mw)), b=db.besch.filter(x=>!x.klaar&&mwById(x.mw)), t=db.ruil.filter(x=>x.status==="akkoord"&&x.dag>=vandaag);
+  return (v.length||b.length?`<div class="letop"><b>Te beslissen (${v.length+b.length}):</b>
+    ${v.map(a=>`<div>Verlof ${esc(mwById(a.mw).naam)}: ${nl(a.van)} t/m ${nl(a.tot)}. Beslis uiterlijk ${nl(plus(a.dag,14))}, anders goedgekeurd. <button data-a="verlofok" data-v="${a.id}">Goedkeuren</button> <button data-a="verlofnee" data-v="${a.id}">Weigeren</button></div>`).join("")}
+    ${b.map(x=>`<div>Beschikbaarheid ${esc(mwById(x.mw).naam)}: nu ${beschTekst(mwById(x.mw))}, nieuw ${beschTekst(x)} <button data-a="beschok" data-v="${x.id}">Overnemen</button> <button data-a="beschnee" data-v="${x.id}">Niet overnemen</button></div>`).join("")}</div>`:"")
+    +(t.length?`<div class="kaart klein"><b>Geruild:</b>${t.map(x=>`<div>${esc(ruilTekst(x))}</div>`).join("")}</div>`:"");
+}
+/* calamiteit gaat voor: direct afwezig, geen toestemming en geen reden nodig */
+function spoedForm(){
+  const s=mwById(ui.mw);
+  form("Spoed: ik kan niet werken",
+    `<p class="klein">Bij overlijden, ziekte of een andere calamiteit. Geen toestemming en geen reden nodig. <b>Bel ook meteen</b>: de app stuurt geen bericht.</p>
+     <div class="rij">${veld("Vanaf","van",vandaag,"date",`required min="${vandaag}"`)}${veld("t/m","tot",vandaag,"date",`required min="${vandaag}"`)}</div>`,
+    f=>{
+      const van=f.get("van"), tot=f.get("tot");
+      if(tot<van) return "De einddatum ligt vóór de begindatum.";
+      if(tot>plus(van,13)) return "Geef hier maximaal 2 weken door. Verleng daarna, of overleg met beheer.";
+      for(let d=van;d<=tot;d=plus(d,1)){ if(!s.ziek.includes(d)) s.ziek.push(d); delete db.hand[d+"o"]; delete db.hand[d+"a"]; }
+      db.spoed.push({id:db.nid++,mw:s.id,van,tot,klaar:""});
+      bewaar("Spoedmelding: afwezig "+nl(van)+" t/m "+nl(tot));
+    });
+}
+function spoedBlok(){
+  return db.spoed.filter(x=>!x.klaar&&x.tot>=vandaag&&mwById(x.mw)).map(x=>{
+    let open=0; for(let d=x.van;d<=x.tot;d=plus(d,1)) for(const dp of ["o","a"]) open+=week(d).dagen[d][dp].rest.length;
+    return `<div class="waarsch"><b>Spoedmelding:</b> ${esc(mwById(x.mw).naam)}, ${nl(x.van)} t/m ${nl(x.tot)}. ${open?`<b>${open} bezoeken zonder zorgverlener: regel dit nu.</b>`:"Alle bezoeken zijn verdeeld; bel de collega's die erbij komen."} <button data-a="spoedok" data-v="${x.id}">Gezien</button></div>`; }).join("");
+}
+/* wat de medewerker ziet: ook roosters van collega's, zonder reden van afwezigheid */
+function appRooster(){
+  const start=plus(ui.dag,-dagNr(ui.dag));
+  const weken=[0,7,14,21].map(a=>{ const dagen=Array.from({length:7},(_,i)=>plus(start,a+i));
+    return `<p class="klein"><b>Week van ${nl(dagen[0])}</b> ${db.vast[dagen[0]+"o"]?"(vastgesteld)":"(voorlopig)"}</p><div class="tabel"><table><tr><th>Naam</th>${DAGEN.map(d=>`<th>${d}</th>`).join("")}</tr>
+    ${db.staff.filter(s=>!s.uit||s.uit>=dagen[0]).map(s=>`<tr><td>${s.id===ui.mw?"<b>"+esc(s.naam)+"</b>":esc(s.naam)}</td>${dagen.map(d=>`<td>${["o","a"].filter(dp=>wie(d,dp).includes(s.id)).map(dp=>dp==="o"?"O":"A").join("+")||"–"}</td>`).join("")}</tr>`).join("")}</table></div>`; }).join("");
+  return `<details class="kaart" data-open="rooster" ${ui.roosterOpen?"open":""}><summary><b>Roosters van het team (4 weken)</b></summary>${weken}</details>`;
+}
+function appZelf(){
+  const mijn=db.ruil.filter(t=>(t.van===ui.mw||t.naar===ui.mw)&&t.dag>=vandaag);
+  const v=db.aanvraag.filter(a=>a.mw===ui.mw&&a.tot>=vandaag), b=db.besch.filter(x=>x.mw===ui.mw).at(-1);
+  return `${mijn.map(t=>`<div class="${t.status==="open"&&t.naar===ui.mw?"letop":"kaart"}">${esc(ruilTekst(t))}: <b>${t.status==="open"?(t.naar===ui.mw?"jouw akkoord gevraagd":"wacht op collega"):t.status}</b>
+      ${t.status!=="open"?"":t.naar===ui.mw?`<br><button class="p" data-a="ruilja" data-v="${t.id}">Akkoord</button> <button data-a="ruilnee" data-v="${t.id}">Niet akkoord</button>`:`<br><button data-a="ruilweg" data-v="${t.id}">Intrekken</button>`}</div>`).join("")}
+  ${v.map(a=>`<div class="kaart">Verlof ${nl(a.van)} t/m ${nl(a.tot)}: <b>${esc(a.uitkomst||"wacht op beheer")}</b></div>`).join("")}
+  ${b&&!b.klaar?'<div class="kaart">Nieuwe beschikbaarheid wacht op beheer.</div>':""}
+  <p><button class="r" style="width:100%" data-a="spoed">Spoed: ik kan niet werken</button></p>
+  <p><button style="width:100%" data-a="ruil">⇄ Dienst ruilen</button></p><p><button style="width:100%" data-a="vrij">Vrij vragen</button></p><p><button style="width:100%" data-a="besch">Mijn beschikbaarheid</button></p>
+  ${appRooster()}`;
+}
 /* ---------- adres ophalen bij PDOK (overheid); alleen postcode en huisnummer gaan mee ---------- */
 const PDOK="https://api.pdok.nl/bzk/locatieserver/search/v3_1/free";
 function naarKm(lat,lon){                       // eerste echte adres wordt midden op de kaart
@@ -1136,6 +1313,20 @@ const ACT={
   autoform:autoForm,
   autoaan:v=>{const a=db.autos.find(a=>a.id===+v); if(!a) return; a.actief=!a.actief; bewaar((a.actief?"Auto weer in gebruik: ":"Auto uit gebruik: ")+a.kenteken);},
   logcsv:logCsv,
+  vastzet:()=>roosterVast(true),
+  vrijgeven:()=>{ if(confirm("Rooster van deze 4 weken vrijgeven? Ook geruilde diensten kunnen dan verschuiven.")) roosterVast(false); },
+  ruil:ruilForm,
+  spoed:spoedForm,
+  spoedok:v=>{const x=db.spoed.find(x=>x.id===+v); if(!x) return; x.klaar=beheerder()+" "+vandaag; bewaar("Spoedmelding gezien: "+mwById(x.mw).naam);},
+  ruilja:v=>ruilAntwoord(+v,"ja"),
+  ruilnee:v=>ruilAntwoord(+v,"nee"),
+  ruilweg:v=>ruilAntwoord(+v,"weg"),
+  vrij:verlofVraag,
+  verlofok:v=>{const a=db.aanvraag.find(a=>a.id===+v); if(!a||a.klaar) return; keurVerlof(a,beheerder()); bewaar("Verlof goedgekeurd: "+mwById(a.mw).naam+" "+nl(a.van)+" t/m "+nl(a.tot));},
+  verlofnee:v=>verlofWeiger(+v),
+  besch:beschForm,
+  beschok:v=>{const b=db.besch.find(b=>b.id===+v); if(!b||b.klaar) return; const s=mwById(b.mw); Object.assign(s,{dagen:b.dagen,uren:b.uren,dienst:b.dienst}); b.klaar=beheerder(); db.hand={}; bewaar("Beschikbaarheid overgenomen: "+s.naam+" ("+beschTekst(b)+")");},
+  beschnee:v=>{const b=db.besch.find(b=>b.id===+v); if(!b||b.klaar) return; b.klaar="afgewezen"; bewaar("Beschikbaarheid niet overgenomen: "+mwById(b.mw).naam);},
   tijdklaar:v=>{const t=db.tijdsig.find(t=>t.id===+v); if(!t) return; t.klaar=beheerder()+" "+vandaag; bewaar("Signaal zorgtijd afgehandeld: "+t.naam);},
   mwform:v=>mwForm(+v),
   cleinde:v=>{const c=clById(+v); form("Einde zorg: "+esc(c.naam), veld("Laatste zorgdag","d",vandaag,"date","required"),
@@ -1145,7 +1336,7 @@ const ACT={
   ziek:v=>{const s=mwById(+v), i=s.ziek.indexOf(ui.dag); if(i<0) s.ziek.push(ui.dag); else s.ziek.splice(i,1); delete db.hand[ui.dag+"o"]; delete db.hand[ui.dag+"a"]; bewaar((i<0?"Ziek: ":"Beter: ")+s.naam+" "+nl(ui.dag));},
   wis:v=>{const [soort,id]=v.split(","); if(!confirm("Definitief verwijderen? Dit kan niet terug.")) return;
     if(soort==="c"){ db.clients=db.clients.filter(c=>c.id!==+id); db.los=db.los.filter(l=>l.cid!==+id); db.tijdsig=db.tijdsig.filter(t=>t.cid!==+id); db.toegang=db.toegang.filter(t=>t.cid!==+id); }
-    else { db.staff=db.staff.filter(s=>s.id!==+id); db.uitval=db.uitval.filter(u=>u.mw!==+id); db.los.forEach(l=>{if(l.mw===+id) l.mw=0}); }
+    else { db.staff=db.staff.filter(s=>s.id!==+id); db.ruil=db.ruil.filter(t=>t.van!==+id&&t.naar!==+id); db.aanvraag=db.aanvraag.filter(a=>a.mw!==+id); db.besch=db.besch.filter(b=>b.mw!==+id); db.spoed=db.spoed.filter(x=>x.mw!==+id); Object.keys(db.vast).forEach(k=>db.vast[k]=db.vast[k].filter(i=>i!==+id)); db.uitval=db.uitval.filter(u=>u.mw!==+id); db.los.forEach(l=>{if(l.mw===+id) l.mw=0}); }
     db.hand={}; bewaar("Gegevens verwijderd ("+(soort==="c"?"cliënt":"medewerker")+" nr. "+id+")");},
   sleutel:v=>{ui.open[v]=true; logboek("Sleutelinfo bekeken, bezoek "+v); try{localStorage.setItem(KEY,JSON.stringify(db))}catch(e){}},
   reset:()=>{if(confirm("Alle wijzigingen in de demo wissen?")){db=demo(); bewaar();}}
@@ -1155,6 +1346,7 @@ document.addEventListener("click",e=>{
   const b=e.target.closest("[data-a]"); if(!b) return;
   ACT[b.dataset.a](b.dataset.v); teken();
 });
+document.addEventListener("toggle",e=>{ if(e.target.dataset?.open==="rooster") ui.roosterOpen=e.target.open; },true);
 document.addEventListener("change",e=>{
   const t=e.target;
   if(t.closest("dialog")) return;
